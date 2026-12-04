@@ -16,12 +16,12 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu,
-    TranslateMessage, CW_USEDEFAULT, HICON, HMENU, ICONINFO, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, PostMessageW,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
+    CW_USEDEFAULT, HICON, HMENU, ICONINFO, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
     WS_OVERLAPPED,
 };
 
@@ -34,6 +34,8 @@ const CMD_SWAP: usize = 1003;
 const CMD_UNPIN: usize = 1004;
 const CMD_SETTINGS: usize = 1005;
 const CMD_EXIT: usize = 1006;
+const CMD_RESTORE: usize = 1007;
+const CMD_RESUME_RULES: usize = 1008;
 const CMD_WINDOW_BASE: usize = 2000;
 
 struct TrayThreadState {
@@ -90,12 +92,8 @@ impl TrayController {
         if let Some(&raw) = self.hwnd_slot.get() {
             if raw != 0 {
                 unsafe {
-                    let _ = PostMessageW(
-                        HWND(raw as *mut c_void),
-                        WM_SYNC_TRAY,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+                    let _ =
+                        PostMessageW(HWND(raw as *mut c_void), WM_SYNC_TRAY, WPARAM(0), LPARAM(0));
                 }
             }
         }
@@ -297,7 +295,18 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
         "Pause Auto-Layout"
     };
     append_str(menu, MF_STRING, CMD_PAUSE, pause_text);
-    append_str(menu, MF_STRING, CMD_RETILE, "Re-tile All Windows");
+    append_str(menu, MF_STRING, CMD_RETILE, "Arrange windows");
+    if snap.can_restore {
+        append_str(menu, MF_STRING, CMD_RESTORE, "Restore previous layout");
+    }
+    if snap.suppressed_windows > 0 {
+        append_str(
+            menu,
+            MF_STRING,
+            CMD_RESUME_RULES,
+            "Re-enable auto rules on selected display",
+        );
+    }
 
     if snap.pinned.is_some() {
         append_str(menu, MF_STRING, CMD_SWAP, "Swap Anchor Side");
@@ -309,11 +318,11 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
         if snap.open_windows.is_empty() {
             append_str(sub, MF_STRING | MF_GRAYED, 0, "No eligible windows open");
         } else {
-            let pinned_hwnd = snap.pinned.as_ref().map(|p| p.hwnd);
+            let pinned_hwnds: Vec<_> = snap.pins.iter().map(|p| p.hwnd).collect();
             for (i, win) in snap.open_windows.iter().take(15).enumerate() {
                 let cmd_id = CMD_WINDOW_BASE + i;
                 window_map.insert(cmd_id, win.hwnd);
-                let flags = if pinned_hwnd == Some(win.hwnd) {
+                let flags = if pinned_hwnds.contains(&win.hwnd) {
                     MF_STRING | MF_CHECKED
                 } else {
                     MF_STRING
@@ -351,6 +360,12 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
     }
 
     match cmd_id {
+        CMD_RESTORE => {
+            let _ = state.engine_tx.send(EngineCommand::RestoreLayout);
+        }
+        CMD_RESUME_RULES => {
+            let _ = state.engine_tx.send(EngineCommand::ResumeRules);
+        }
         CMD_PAUSE => {
             let _ = state.engine_tx.send(EngineCommand::TogglePause);
         }
@@ -371,13 +386,34 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
         }
         id => {
             if let Some(&target_hwnd) = window_map.get(&id) {
-                if snap.pinned.as_ref().map(|p| p.hwnd) == Some(target_hwnd) {
+                let monitor = snap
+                    .open_windows
+                    .iter()
+                    .find(|w| w.hwnd == target_hwnd)
+                    .and_then(|w| snap.monitors.iter().find(|m| m.handle == w.monitor_handle));
+                if snap.pins.iter().any(|p| p.hwnd == target_hwnd) {
+                    if let Some(mon) = monitor {
+                        let _ = state
+                            .engine_tx
+                            .send(EngineCommand::SelectMonitor(mon.name.clone()));
+                    }
                     let _ = state.engine_tx.send(EngineCommand::Unpin);
                 } else {
+                    let settings = state
+                        .config
+                        .read()
+                        .ok()
+                        .and_then(|cfg| monitor.map(|m| cfg.display_settings(&m.name)));
                     let _ = state.engine_tx.send(EngineCommand::PinWindow {
                         hwnd: target_hwnd,
-                        side: default_side,
-                        size_percent: default_size,
+                        side: settings
+                            .as_ref()
+                            .map(|s| s.anchor_side)
+                            .unwrap_or(default_side),
+                        size_percent: settings
+                            .as_ref()
+                            .map(|s| s.anchor_size_percent)
+                            .unwrap_or(default_size),
                         source: PinSource::Manual,
                     });
                 }
@@ -442,14 +478,20 @@ unsafe fn remove_tray_icon(hwnd: HWND) {
 unsafe fn create_hicon(paused: bool) -> HICON {
     let (rgba, w, h) = generate_rgba_icon(paused);
     let mut bgra = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+    for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(bgra.as_chunks_mut::<4>().0.iter_mut()) {
         dst[0] = src[2];
         dst[1] = src[1];
         dst[2] = src[0];
         dst[3] = src[3];
     }
 
-    let color_bmp: HBITMAP = CreateBitmap(w as i32, h as i32, 1, 32, Some(bgra.as_ptr() as *const c_void));
+    let color_bmp: HBITMAP = CreateBitmap(
+        w as i32,
+        h as i32,
+        1,
+        32,
+        Some(bgra.as_ptr() as *const c_void),
+    );
     let mask_bmp: HBITMAP = CreateBitmap(w as i32, h as i32, 1, 1, None);
     let info = ICONINFO {
         fIcon: true.into(),
@@ -491,7 +533,11 @@ fn format_status_label(snapshot: &EngineSnapshot) -> String {
             .as_ref()
             .map(|p| p.side.label())
             .unwrap_or("Pinned");
-        let pct = snapshot.pinned.as_ref().map(|p| p.size_percent).unwrap_or(30);
+        let pct = snapshot
+            .pinned
+            .as_ref()
+            .map(|p| p.size_percent)
+            .unwrap_or(30);
         format!(
             "PinFlow: Active ({side} {pct}% - {})",
             truncate_label(&win.process_name, 18)

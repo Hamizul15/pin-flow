@@ -43,6 +43,12 @@ impl HotkeyController {
         })
     }
 
+    pub fn suspend(&mut self) {
+        let _ = self.manager.unregister_all(&self.registered);
+        self.registered.clear();
+        self.id_map.clear();
+    }
+
     pub fn apply_config(&mut self, cfg: &HotkeysConfig) -> Vec<HotkeyBindingStatus> {
         if !self.registered.is_empty() {
             let _ = self.manager.unregister_all(&self.registered);
@@ -72,26 +78,29 @@ impl HotkeyController {
             }
 
             match parse_hotkey(trimmed) {
-                Ok(hk) => match self.manager.register(hk) {
-                    Ok(()) => {
-                        self.id_map.insert(hk.id(), action);
-                        self.registered.push(hk);
-                        statuses.push(HotkeyBindingStatus {
-                            action_label: action.label().to_string(),
-                            shortcut: trimmed.to_string(),
-                            registered: true,
-                            error: None,
-                        });
-                    }
-                    Err(e) => {
-                        statuses.push(HotkeyBindingStatus {
+                Ok(hk) => {
+                    match self.manager.register(hk) {
+                        Ok(()) => {
+                            self.id_map.insert(hk.id(), action);
+                            self.registered.push(hk);
+                            statuses.push(HotkeyBindingStatus {
+                                action_label: action.label().to_string(),
+                                shortcut: trimmed.to_string(),
+                                registered: true,
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            tracing::warn!("Shortcut registration failed for {trimmed}: {e}");
+                            statuses.push(HotkeyBindingStatus {
                             action_label: action.label().to_string(),
                             shortcut: trimmed.to_string(),
                             registered: false,
-                            error: Some(format!("In use or blocked by Windows ({e})")),
+                            error: Some("Already in use or blocked by Windows. Choose another shortcut.".to_string()),
                         });
+                        }
                     }
-                },
+                }
                 Err(e) => {
                     statuses.push(HotkeyBindingStatus {
                         action_label: action.label().to_string(),
@@ -127,7 +136,7 @@ pub fn command_for_hotkey_action(action: HotkeyAction) -> EngineCommand {
         HotkeyAction::PinRight => EngineCommand::PinForeground {
             side: crate::config::AnchorSide::Right,
         },
-        HotkeyAction::Unpin => EngineCommand::Unpin,
+        HotkeyAction::Unpin => EngineCommand::UnpinForeground,
         HotkeyAction::TogglePause => EngineCommand::TogglePause,
         HotkeyAction::Retile => EngineCommand::Retile,
     }
@@ -186,6 +195,7 @@ fn parse_key_code(token: &str) -> Result<Code, String> {
                 return Err(format!("Unsupported key '{token}'"));
             }
         }
+        other if !other.is_ascii() => return Err(format!("Unsupported key '{token}'")),
         other => Code::from_str(other)
             .or_else(|_| {
                 let titled = format!(

@@ -104,7 +104,7 @@ pub fn compute_layout(
         }
         RemainingMode::Split => {
             let rects = split_rect(remaining_rect, remaining_hwnds.len(), gap);
-            for (&hwnd, rect) in remaining_hwnds.iter().zip(rects.into_iter()) {
+            for (&hwnd, rect) in remaining_hwnds.iter().zip(rects) {
                 placements.push(LayoutTarget {
                     hwnd,
                     is_pinned: false,

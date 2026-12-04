@@ -3,7 +3,6 @@ use crate::win32::dwm::{
     get_extended_frame_bounds, hwnd_from_isize, is_window_cloaked, isize_from_hwnd,
     monitor_for_window,
 };
-use std::path::Path;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows::Win32::System::Threading::{
@@ -178,6 +177,10 @@ fn read_class_name(hwnd: HWND) -> String {
 }
 
 fn read_process_basename(pid: u32) -> Option<String> {
+    read_process_path(pid)?.file_name()?.to_str().map(str::to_string)
+}
+
+pub fn read_process_path(pid: u32) -> Option<std::path::PathBuf> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
@@ -193,10 +196,7 @@ fn read_process_basename(pid: u32) -> Option<String> {
             return None;
         }
         let full = String::from_utf16_lossy(&buf[..size as usize]);
-        Path::new(&full)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(ToString::to_string)
+        Some(std::path::PathBuf::from(full))
     }
 }
 

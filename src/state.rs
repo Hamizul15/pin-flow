@@ -92,6 +92,9 @@ pub struct EngineSnapshot {
     pub hotkey_status: Vec<HotkeyBindingStatus>,
     pub status_message: String,
     pub last_error: Option<String>,
+    pub pins: Vec<PinnedTarget>,
+    pub suppressed_windows: usize,
+    pub can_restore: bool,
 }
 
 impl Default for EngineSnapshot {
@@ -108,6 +111,9 @@ impl Default for EngineSnapshot {
             hotkey_status: Vec::new(),
             status_message: "Scanning open windows...".to_string(),
             last_error: None,
+            pins: Vec::new(),
+            suppressed_windows: 0,
+            can_restore: false,
         }
     }
 }
@@ -134,7 +140,17 @@ pub enum EngineCommand {
         side: AnchorSide,
     },
     Unpin,
+    UnpinForeground,
     SwapPinnedSide,
+    SelectMonitor(String),
+    UpdatePinned {
+        side: AnchorSide,
+        size_percent: u8,
+    },
+    ResumeRules,
+    RestoreLayout,
+    DismissError,
+    HotkeyStatus(Vec<HotkeyBindingStatus>),
     TogglePause,
     SetPaused(bool),
     Retile,

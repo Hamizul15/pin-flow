@@ -1,6 +1,8 @@
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -168,18 +170,10 @@ impl AutoRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProcessListConfig {
     pub processes: Vec<String>,
-}
-
-impl Default for ProcessListConfig {
-    fn default() -> Self {
-        Self {
-            processes: Vec::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,12 +184,38 @@ pub struct AppConfig {
     pub rules: Vec<AutoRule>,
     pub ignore: ProcessListConfig,
     pub whitelist: ProcessListConfig,
+    pub displays: BTreeMap<String, DisplayConfig>,
+    pub preferred_display: Option<String>,
+    pub onboarding_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayConfig {
+    pub anchor_side: AnchorSide,
+    pub anchor_size_percent: u8,
+    pub gap_px: i32,
+    pub remaining_mode: RemainingMode,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            anchor_side: AnchorSide::Left,
+            anchor_size_percent: 30,
+            gap_px: 0,
+            remaining_mode: RemainingMode::Focus,
+        }
+    }
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             general: GeneralConfig::default(),
+            displays: BTreeMap::new(),
+            preferred_display: None,
+            onboarding_complete: false,
             hotkeys: HotkeysConfig::default(),
             rules: vec![AutoRule {
                 name: "WhatsApp Call".to_string(),
@@ -235,6 +255,10 @@ impl AppConfig {
     }
 
     pub fn normalize(&mut self) {
+        for display in self.displays.values_mut() {
+            display.gap_px = display.gap_px.clamp(0, 48);
+            display.anchor_size_percent = display.anchor_size_percent.clamp(15, 70);
+        }
         self.general.gap_px = self.general.gap_px.clamp(0, 48);
         self.general.anchor_size_percent = self.general.anchor_size_percent.clamp(15, 70);
         for rule in &mut self.rules {
@@ -272,9 +296,41 @@ impl AppConfig {
         copy.normalize();
         let serialized = toml::to_string_pretty(&copy)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
-        fs::write(path, serialized)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+        let write_result = (|| -> Result<(), String> {
+            use std::io::Write;
+            let mut file = fs::File::create(&temporary).map_err(|e| e.to_string())?;
+            file.write_all(serialized.as_bytes())
+                .map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            drop(file);
+            let from: Vec<u16> = temporary.as_os_str().encode_wide().chain(Some(0)).collect();
+            let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                windows::Win32::Storage::FileSystem::MoveFileExW(
+                    windows::core::PCWSTR(from.as_ptr()),
+                    windows::core::PCWSTR(to.as_ptr()),
+                    windows::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+                        | windows::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+                )
+            }
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!("Failed to save {}: {err}", path.display()));
+        }
         Ok(())
+    }
+
+    pub fn display_settings(&self, name: &str) -> DisplayConfig {
+        self.displays.get(name).cloned().unwrap_or(DisplayConfig {
+            anchor_side: self.general.anchor_side,
+            anchor_size_percent: self.general.anchor_size_percent,
+            gap_px: self.general.gap_px,
+            remaining_mode: self.general.remaining_mode,
+        })
     }
 
     pub fn is_ignored(&self, process_name: &str) -> bool {
@@ -312,6 +368,37 @@ mod tests {
         assert_eq!(parsed.rules.len(), 1);
         assert!(parsed.rules[0].matches("WhatsApp.exe", "WhatsApp - Voice Call"));
         assert!(!parsed.rules[0].matches("WhatsApp.exe", "Chats"));
+    }
+
+    #[test]
+    fn legacy_config_loads_and_display_settings_roundtrip() {
+        let legacy = "[general]\nanchor_size_percent = 40\nremaining_mode = 'split'\n";
+        let mut cfg: AppConfig = toml::from_str(legacy).unwrap();
+        assert_eq!(cfg.display_settings("Display A").anchor_size_percent, 40);
+        assert_eq!(
+            cfg.display_settings("Display A").remaining_mode,
+            RemainingMode::Split
+        );
+        cfg.displays.insert(
+            "Display B".into(),
+            DisplayConfig {
+                anchor_size_percent: 65,
+                gap_px: 99,
+                ..Default::default()
+            },
+        );
+        cfg.normalize();
+        let encoded = toml::to_string_pretty(&cfg).unwrap();
+        let decoded: AppConfig = toml::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded.display_settings("Display B").anchor_size_percent,
+            65
+        );
+        assert_eq!(decoded.display_settings("Display B").gap_px, 48);
+        assert_eq!(
+            decoded.display_settings("Display A").anchor_size_percent,
+            40
+        );
     }
 
     #[test]

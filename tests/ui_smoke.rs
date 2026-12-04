@@ -91,6 +91,7 @@ fn sample_snapshot() -> EngineSnapshot {
         }],
         status_message: "Pinned: WhatsApp - Call".to_string(),
         last_error: None,
+        ..Default::default()
     }
 }
 
@@ -146,9 +147,11 @@ fn empty_and_error_states_render_without_panic() {
     cfg.rules.clear();
     cfg.ignore.processes.clear();
 
-    let mut snap = EngineSnapshot::default();
-    snap.loading = false;
-    snap.last_error = Some("Sample error state".to_string());
+    let snap = EngineSnapshot {
+        loading: false,
+        last_error: Some("Sample error state".to_string()),
+        ..Default::default()
+    };
     let mut rules_state = RulesTabState::new();
 
     let out = ctx.run(egui::RawInput::default(), |ctx| {
@@ -162,4 +165,91 @@ fn empty_and_error_states_render_without_panic() {
     });
 
     assert!(!out.shapes.is_empty());
+}
+
+#[test]
+fn shortcut_recording_accepts_a_chord_and_escape_cancels() {
+    let ctx = egui::Context::default();
+    let mut cfg = AppConfig::default();
+    let snap = sample_snapshot();
+    let id = egui::Id::new("shortcut_recording");
+    let modifiers = egui::Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    ctx.data_mut(|data| data.insert_temp(id, 0usize));
+    let _ = ctx.run(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::F9,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        },
+        |ctx| {
+            let palette = apply_theme(ctx, ThemeMode::Light);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(matches!(
+                    render_hotkeys_tab(ui, &palette, &mut cfg, &snap),
+                    HotkeysAction::FinishRecording
+                ));
+            });
+        },
+    );
+    assert_eq!(cfg.hotkeys.pin_left, "Ctrl+Alt+F9");
+    ctx.data_mut(|data| data.insert_temp(id, 0usize));
+    let _ = ctx.run(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| {
+            let palette = apply_theme(ctx, ThemeMode::Light);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(matches!(
+                    render_hotkeys_tab(ui, &palette, &mut cfg, &snap),
+                    HotkeysAction::FinishRecording
+                ));
+            });
+        },
+    );
+    assert_eq!(cfg.hotkeys.pin_left, "Ctrl+Alt+F9");
+    assert!(ctx.data_mut(|data| data.get_temp::<usize>(id)).is_none());
+}
+
+#[test]
+fn shortcut_errors_wrap_in_a_narrow_window() {
+    let ctx = egui::Context::default();
+    let mut cfg = AppConfig::default();
+    let mut snap = sample_snapshot();
+    snap.hotkey_status[0].shortcut = cfg.hotkeys.pin_left.clone();
+    snap.hotkey_status[0].registered = false;
+    snap.hotkey_status[0].error =
+        Some("Already in use or blocked by Windows. Choose another shortcut.".into());
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(460.0, 900.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            let palette = apply_theme(ctx, ThemeMode::Light);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_hotkeys_tab(ui, &palette, &mut cfg, &snap);
+                assert!(ui.min_rect().right() <= 460.0);
+            });
+        },
+    );
 }

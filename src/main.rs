@@ -15,12 +15,37 @@ use std::thread;
 
 fn main() {
     init_dpi_awareness();
+    let _instance = match pinflow::lifecycle::InstanceGuard::acquire() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::*;
+                if let Ok(hwnd) =
+                    FindWindowW(None, windows::core::w!("PinFlow: Settings & Live Layout"))
+                {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+            return;
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            return;
+        }
+    };
 
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .try_init();
 
-    let config_path = AppConfig::default_path();
+    let args: Vec<String> = std::env::args().collect();
+    let config_path = args
+        .windows(2)
+        .find(|pair| pair[0] == "--config")
+        .map(|pair| std::path::PathBuf::from(&pair[1]))
+        .unwrap_or_else(AppConfig::default_path);
     let (cfg, initial_config_error) = match AppConfig::load_or_create(&config_path) {
         Ok((c, _created)) => (c, None),
         Err(err) => (AppConfig::default(), Some(err)),
@@ -34,12 +59,13 @@ fn main() {
     let (engine_tx, engine_rx) = mpsc::channel::<EngineCommand>();
     let (ui_tx, ui_rx) = mpsc::channel::<UiSignal>();
 
-    let wake_ui = |slot: &Arc<OnceLock<egui::Context>>, tx: &mpsc::Sender<UiSignal>, sig: UiSignal| {
-        let _ = tx.send(sig);
-        if let Some(ctx) = slot.get() {
-            ctx.request_repaint();
-        }
-    };
+    let wake_ui =
+        |slot: &Arc<OnceLock<egui::Context>>, tx: &mpsc::Sender<UiSignal>, sig: UiSignal| {
+            let _ = tx.send(sig);
+            if let Some(ctx) = slot.get() {
+                ctx.request_repaint();
+            }
+        };
 
     {
         let ui_tx = ui_tx.clone();
@@ -97,7 +123,9 @@ fn main() {
     let hook_handle = WinEventHookHandle::start(engine_tx.clone());
 
     let (rgba, icon_w, icon_h) = generate_rgba_icon(false);
+    let start_in_tray = std::env::args().any(|arg| arg == "--tray");
     let viewport = egui::ViewportBuilder::default()
+        .with_visible(!start_in_tray)
         .with_title("PinFlow: Settings & Live Layout")
         .with_inner_size([940.0, 680.0])
         .with_min_inner_size([680.0, 520.0])
@@ -114,6 +142,7 @@ fn main() {
 
     let allow_close_ui = Arc::clone(&allow_close);
     let ui_tx_ui = ui_tx.clone();
+    let shutdown_tx = engine_tx.clone();
     let run_res = eframe::run_native(
         "PinFlow",
         native_options,
@@ -135,6 +164,7 @@ fn main() {
 
     allow_close.store(true, Ordering::SeqCst);
     hook_handle.stop();
+    let _ = shutdown_tx.send(EngineCommand::Quit);
     let _ = engine_thread.join();
 
     if let Err(err) = run_res {

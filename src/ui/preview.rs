@@ -78,11 +78,7 @@ pub fn render_monitor_preview(
             )
         };
 
-    let can_resize = active_pin_hwnd.is_some()
-        && !matches!(
-            snapshot.pinned.as_ref().map(|p| &p.source),
-            Some(crate::state::PinSource::AutoRule(_))
-        );
+    let can_resize = active_pin_hwnd.is_some() && !snapshot.paused;
 
     egui::Frame::none()
         .fill(palette.surface)
@@ -110,11 +106,17 @@ pub fn render_monitor_preview(
                     let split_active = cfg.general.remaining_mode == RemainingMode::Split;
                     let focus_active = cfg.general.remaining_mode == RemainingMode::Focus;
 
-                    if mode_pill_btn(ui, palette, "Split", split_active).clicked() && !split_active
+                    if mode_pill_btn(ui, palette, "Split", split_active)
+                        .on_hover_text("Arrange all eligible windows in the remaining space.")
+                        .clicked()
+                        && !split_active
                     {
                         interaction.mode_changed = Some(RemainingMode::Split);
                     }
-                    if mode_pill_btn(ui, palette, "Focus", focus_active).clicked() && !focus_active
+                    if mode_pill_btn(ui, palette, "Focus", focus_active)
+                        .on_hover_text("Give the active application all remaining space.")
+                        .clicked()
+                        && !focus_active
                     {
                         interaction.mode_changed = Some(RemainingMode::Focus);
                     }
@@ -126,12 +128,20 @@ pub fn render_monitor_preview(
                 });
             });
 
+            ui.label(
+                egui::RichText::new(match cfg.general.remaining_mode {
+                    RemainingMode::Focus => "The active app fills the remaining space.",
+                    RemainingMode::Split => "All eligible apps share the remaining space.",
+                })
+                .small()
+                .color(palette.ink_secondary),
+            );
             ui.add_space(10.0);
 
             let aspect =
                 (monitor.bounds.width().max(1) as f32) / (monitor.bounds.height().max(1) as f32);
             let avail_w = ui.available_width().max(260.0);
-            let canvas_h = (avail_w / aspect).clamp(150.0, 195.0);
+            let canvas_h = (avail_w / aspect).clamp(150.0, 225.0);
             let canvas_w = (canvas_h * aspect).min(avail_w);
 
             let (canvas_rect, _) =
@@ -268,13 +278,23 @@ pub fn render_monitor_preview(
                     palette.ink_button_on_accent,
                 );
 
-                painter.text(
-                    Pos2::new(a_draw.left() + 8.0, a_draw.top() + 34.0),
-                    Align2::LEFT_TOP,
-                    truncate_for_width(&pin_label, a_draw.width()),
+                let text_rect = Rect::from_min_max(
+                    a_draw.min + Vec2::new(8.0, 30.0),
+                    a_draw.max - Vec2::new(8.0, 28.0),
+                );
+                let galley = painter.layout(
+                    pin_label.clone(),
                     FontId::proportional(12.0),
                     palette.ink_primary,
+                    text_rect.width().max(1.0),
                 );
+                painter.with_clip_rect(text_rect).galley(
+                    text_rect.min,
+                    galley,
+                    palette.ink_primary,
+                );
+                ui.interact(a_draw, ui.id().with("anchor_title"), Sense::hover())
+                    .on_hover_text(&pin_label);
                 painter.text(
                     Pos2::new(a_draw.left() + 8.0, a_draw.bottom() - 10.0),
                     Align2::LEFT_BOTTOM,
@@ -360,13 +380,20 @@ pub fn render_monitor_preview(
                         palette.surface,
                         Stroke::new(1.0_f32, palette.border_strong),
                     );
-                    painter.text(
-                        Pos2::new(r_draw.left() + 8.0, r_draw.top() + 8.0),
-                        Align2::LEFT_TOP,
-                        truncate_for_width(&win_title, r_draw.width()),
-                        FontId::proportional(11.5),
+                    let text_rect = r_draw.shrink(8.0);
+                    let galley = painter.layout(
+                        win_title.clone(),
+                        FontId::proportional(12.0),
+                        palette.ink_primary,
+                        text_rect.width().max(1.0),
+                    );
+                    painter.with_clip_rect(text_rect).galley(
+                        text_rect.min,
+                        galley,
                         palette.ink_primary,
                     );
+                    ui.interact(r_draw, ui.id().with(target.hwnd), Sense::hover())
+                        .on_hover_text(win_title);
                     painter.text(
                         Pos2::new(r_draw.left() + 8.0, r_draw.bottom() - 8.0),
                         Align2::LEFT_BOTTOM,
@@ -439,15 +466,4 @@ fn mode_pill_btn(
         .stroke(Stroke::new(1.0_f32, palette.border))
         .rounding(Rounding::same(5.0));
     ui.add(btn)
-}
-
-fn truncate_for_width(text: &str, width_px: f32) -> String {
-    let max_chars = ((width_px - 16.0) / 6.5).floor().max(8.0) as usize;
-    let mut chars = text.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}...")
-    } else {
-        head
-    }
 }

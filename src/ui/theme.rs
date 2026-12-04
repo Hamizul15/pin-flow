@@ -145,8 +145,7 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> ThemePalette {
     visuals.window_rounding = r_md;
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
 
-    let mut style = Style::default();
-    style.visuals = visuals;
+    let mut style = Style { visuals, ..Default::default() };
     style
         .text_styles
         .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
