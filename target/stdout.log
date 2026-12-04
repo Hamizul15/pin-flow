@@ -1,0 +1,1 @@
+[2m2026-12-02T01:26:25.347151Z[0m [33m WARN[0m [2mpinflow::tray[0m[2m:[0m System tray icon registration deferred (error Os { code: -2147467259, kind: Uncategorized, message: "Unspecified error" })

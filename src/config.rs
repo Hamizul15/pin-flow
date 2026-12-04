@@ -1,0 +1,328 @@
+use directories::BaseDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorSide {
+    #[default]
+    Left,
+    Right,
+}
+
+impl AnchorSide {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RemainingMode {
+    #[default]
+    Focus,
+    Split,
+}
+
+impl RemainingMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Focus => "Focus",
+            Self::Split => "Split",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ManageMode {
+    #[default]
+    AllExceptIgnored,
+    OnlyWhitelisted,
+}
+
+impl ManageMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AllExceptIgnored => "All except ignored",
+            Self::OnlyWhitelisted => "Only whitelisted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralConfig {
+    pub enabled: bool,
+    pub gap_px: i32,
+    pub anchor_side: AnchorSide,
+    pub anchor_size_percent: u8,
+    pub remaining_mode: RemainingMode,
+    pub manage_mode: ManageMode,
+    pub theme: ThemeMode,
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            gap_px: 0,
+            anchor_side: AnchorSide::Left,
+            anchor_size_percent: 30,
+            remaining_mode: RemainingMode::Focus,
+            manage_mode: ManageMode::AllExceptIgnored,
+            theme: ThemeMode::Light,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeysConfig {
+    pub pin_left: String,
+    pub pin_right: String,
+    pub unpin: String,
+    pub toggle_pause: String,
+    pub retile: String,
+}
+
+impl Default for HotkeysConfig {
+    fn default() -> Self {
+        Self {
+            pin_left: "Super+Alt+Left".to_string(),
+            pin_right: "Super+Alt+Right".to_string(),
+            unpin: "Super+Alt+Down".to_string(),
+            toggle_pause: "Super+Alt+P".to_string(),
+            retile: "Super+Alt+R".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoRule {
+    pub name: String,
+    pub process: String,
+    pub title_contains: Option<String>,
+    pub side: AnchorSide,
+    pub size_percent: u8,
+    pub enabled: bool,
+}
+
+impl Default for AutoRule {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            process: String::new(),
+            title_contains: None,
+            side: AnchorSide::Left,
+            size_percent: 30,
+            enabled: true,
+        }
+    }
+}
+
+impl AutoRule {
+    pub fn matches(&self, process_name: &str, title: &str) -> bool {
+        if !self.enabled || self.process.trim().is_empty() {
+            return false;
+        }
+        let proc_matches = process_name.eq_ignore_ascii_case(self.process.trim());
+        if !proc_matches {
+            return false;
+        }
+        match self.title_contains.as_deref().map(str::trim) {
+            Some(substr) if !substr.is_empty() => {
+                title.to_lowercase().contains(&substr.to_lowercase())
+            }
+            _ => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProcessListConfig {
+    pub processes: Vec<String>,
+}
+
+impl Default for ProcessListConfig {
+    fn default() -> Self {
+        Self {
+            processes: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub general: GeneralConfig,
+    pub hotkeys: HotkeysConfig,
+    pub rules: Vec<AutoRule>,
+    pub ignore: ProcessListConfig,
+    pub whitelist: ProcessListConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            general: GeneralConfig::default(),
+            hotkeys: HotkeysConfig::default(),
+            rules: vec![AutoRule {
+                name: "WhatsApp Call".to_string(),
+                process: "WhatsApp.exe".to_string(),
+                title_contains: Some("Call".to_string()),
+                side: AnchorSide::Left,
+                size_percent: 30,
+                enabled: true,
+            }],
+            ignore: ProcessListConfig {
+                processes: vec![
+                    "Taskmgr.exe".to_string(),
+                    "SnippingTool.exe".to_string(),
+                    "CalculatorApp.exe".to_string(),
+                    "ApplicationFrameHost.exe".to_string(),
+                ],
+            },
+            whitelist: ProcessListConfig {
+                processes: vec![
+                    "Code.exe".to_string(),
+                    "chrome.exe".to_string(),
+                    "msedge.exe".to_string(),
+                    "explorer.exe".to_string(),
+                ],
+            },
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn default_path() -> PathBuf {
+        if let Some(base) = BaseDirs::new() {
+            base.config_dir().join("pinflow").join("config.toml")
+        } else {
+            PathBuf::from("config.toml")
+        }
+    }
+
+    pub fn normalize(&mut self) {
+        self.general.gap_px = self.general.gap_px.clamp(0, 48);
+        self.general.anchor_size_percent = self.general.anchor_size_percent.clamp(15, 70);
+        for rule in &mut self.rules {
+            rule.size_percent = rule.size_percent.clamp(15, 70);
+            if let Some(t) = &rule.title_contains {
+                if t.trim().is_empty() {
+                    rule.title_contains = None;
+                }
+            }
+        }
+    }
+
+    pub fn load_or_create(path: &Path) -> Result<(Self, bool), String> {
+        if path.exists() {
+            let raw = fs::read_to_string(path)
+                .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+            let mut cfg: AppConfig = toml::from_str(&raw)
+                .map_err(|e| format!("Invalid TOML in {}: {e}", path.display()))?;
+            cfg.normalize();
+            Ok((cfg, false))
+        } else {
+            let mut cfg = AppConfig::default();
+            cfg.normalize();
+            cfg.save(path)?;
+            Ok((cfg, true))
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+        let mut copy = self.clone();
+        copy.normalize();
+        let serialized = toml::to_string_pretty(&copy)
+            .map_err(|e| format!("Failed to serialize config: {e}"))?;
+        fs::write(path, serialized)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    pub fn is_ignored(&self, process_name: &str) -> bool {
+        self.ignore
+            .processes
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(process_name))
+    }
+
+    pub fn is_whitelisted(&self, process_name: &str) -> bool {
+        self.whitelist
+            .processes
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(process_name))
+    }
+
+    pub fn allows_remaining_window(&self, process_name: &str) -> bool {
+        match self.general.manage_mode {
+            ManageMode::AllExceptIgnored => !self.is_ignored(process_name),
+            ManageMode::OnlyWhitelisted => self.is_whitelisted(process_name),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrip() {
+        let cfg = AppConfig::default();
+        let raw = toml::to_string_pretty(&cfg).expect("serialize");
+        let parsed: AppConfig = toml::from_str(&raw).expect("deserialize");
+        assert_eq!(parsed.general.gap_px, 0);
+        assert_eq!(parsed.rules.len(), 1);
+        assert!(parsed.rules[0].matches("WhatsApp.exe", "WhatsApp - Voice Call"));
+        assert!(!parsed.rules[0].matches("WhatsApp.exe", "Chats"));
+    }
+
+    #[test]
+    fn manage_mode_filtering() {
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.allows_remaining_window("Taskmgr.exe"));
+        assert!(cfg.allows_remaining_window("Code.exe"));
+        assert!(cfg.allows_remaining_window("notepad.exe"));
+
+        cfg.general.manage_mode = ManageMode::OnlyWhitelisted;
+        assert!(cfg.allows_remaining_window("Code.exe"));
+        assert!(!cfg.allows_remaining_window("notepad.exe"));
+    }
+}

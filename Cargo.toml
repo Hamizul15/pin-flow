@@ -1,0 +1,27 @@
+[package]
+name = "pinflow"
+version = "0.1.0"
+edition = "2021"
+description = "Event-driven Windows utility to pin an anchor window and tile remaining windows."
+
+[dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+eframe = "0.29"
+egui = "0.29"
+global-hotkey = "0.6"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+directories = "5.0"
+tracing = "0.1"
+tracing-subscriber = "0.3"

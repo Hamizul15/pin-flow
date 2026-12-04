@@ -1,0 +1,3 @@
+cargo:rerun-if-changed=app.manifest
+cargo:rustc-link-arg=/MANIFEST:EMBED
+cargo:rustc-link-arg=/MANIFESTINPUT:D:\Programming\Desktop\PinFlow\app.manifest
