@@ -1,7 +1,7 @@
-use crate::state::WindowInfo;
+use crate::state::{MonitorInfo, PixelRect, WindowInfo};
 use crate::win32::dwm::{
-    get_extended_frame_bounds, hwnd_from_isize, is_window_cloaked, isize_from_hwnd,
-    monitor_for_window,
+    get_extended_frame_bounds, get_window_rect_raw, hwnd_from_isize, is_window_cloaked,
+    isize_from_hwnd, monitor_for_window,
 };
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
@@ -10,9 +10,10 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_CAPTION, WS_CHILD,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_THICKFRAME,
 };
 
 const SYSTEM_SHELL_PROCESSES: &[&str] = &[
@@ -91,9 +92,20 @@ fn build_window_info(hwnd: HWND, own_pid: u32, foreground: Option<isize>) -> Opt
         return None;
     }
 
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    if (style & WS_CHILD.0) != 0 || (style & WS_THICKFRAME.0) == 0 {
+        return None;
+    }
+
     let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
     if (ex_style & WS_EX_TOOLWINDOW.0) != 0 || (ex_style & WS_EX_NOACTIVATE.0) != 0 {
         return None;
+    }
+
+    if let Ok(owner) = unsafe { GetWindow(hwnd, GW_OWNER) } {
+        if !owner.0.is_null() && unsafe { IsWindow(owner).as_bool() } {
+            return None;
+        }
     }
 
     let title = read_window_title(hwnd);
@@ -106,6 +118,7 @@ fn build_window_info(hwnd: HWND, own_pid: u32, foreground: Option<isize>) -> Opt
         || class_name == "WorkerW"
         || class_name == "Shell_TrayWnd"
         || class_name == "Windows.UI.Core.CoreWindow"
+        || class_name == "#32770"
     {
         return None;
     }
@@ -233,4 +246,107 @@ unsafe extern "system" fn uwp_child_cb(child: HWND, lparam: LPARAM) -> BOOL {
         }
     }
     BOOL(1)
+}
+
+pub fn is_foreground_fullscreen(monitors: &[MonitorInfo]) -> bool {
+    let Some(raw_fg) = get_foreground_hwnd() else {
+        return false;
+    };
+    let hwnd = hwnd_from_isize(raw_fg);
+    unsafe {
+        if !IsWindow(hwnd).as_bool()
+            || !IsWindowVisible(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+            || is_window_cloaked(hwnd)
+        {
+            return false;
+        }
+    }
+
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+
+    let class_name = read_class_name(hwnd);
+    if class_name == "Progman"
+        || class_name == "WorkerW"
+        || class_name == "Shell_TrayWnd"
+        || class_name == "Windows.UI.Core.CoreWindow"
+    {
+        return false;
+    }
+
+    let monitor_handle = monitor_for_window(hwnd);
+    let Some(monitor) = monitors.iter().find(|m| m.handle == monitor_handle) else {
+        return false;
+    };
+    let Some(rect) = get_window_rect_raw(hwnd) else {
+        return false;
+    };
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    let is_zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+    let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+    rect_covers_fullscreen(rect, monitor, is_zoomed, has_caption)
+}
+
+pub fn rect_covers_fullscreen(
+    rect: PixelRect,
+    monitor: &MonitorInfo,
+    is_zoomed: bool,
+    has_caption: bool,
+) -> bool {
+    let bounds = monitor.bounds;
+    let covers_bounds = rect.left <= bounds.left
+        && rect.top <= bounds.top
+        && rect.right >= bounds.right
+        && rect.bottom >= bounds.bottom;
+    if !covers_bounds {
+        return false;
+    }
+    // Maximized normal windows sit in work_area (or keep a titlebar if taskbar auto-hides);
+    // fullscreen apps cover the full monitor bounds without maximized caption chrome.
+    !is_zoomed || !has_caption
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_monitor() -> MonitorInfo {
+        MonitorInfo {
+            handle: 1,
+            name: "DISPLAY1".into(),
+            bounds: PixelRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            work_area: PixelRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1032,
+            },
+            dpi: 96,
+            is_primary: true,
+        }
+    }
+
+    #[test]
+    fn fullscreen_detection_distinguishes_maximized_and_fullscreen() {
+        let mon = sample_monitor();
+        let maximized_rect = mon.work_area;
+        assert!(!rect_covers_fullscreen(maximized_rect, &mon, true, true));
+
+        let fullscreen_rect = mon.bounds;
+        assert!(rect_covers_fullscreen(fullscreen_rect, &mon, false, true));
+        assert!(rect_covers_fullscreen(fullscreen_rect, &mon, true, false));
+        // Auto-hide taskbar maximized window still has WS_CAPTION and IsZoomed.
+        assert!(!rect_covers_fullscreen(fullscreen_rect, &mon, true, true));
+    }
 }

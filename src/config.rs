@@ -7,10 +7,36 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    En,
+    Id,
+}
+
+impl Language {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Id => "Bahasa Indonesia",
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Id => "id",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum AnchorSide {
     #[default]
     Left,
     Right,
+    Top,
+    Bottom,
 }
 
 impl AnchorSide {
@@ -18,13 +44,21 @@ impl AnchorSide {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
         }
+    }
+
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Left => "Left",
             Self::Right => "Right",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
         }
     }
 }
@@ -69,13 +103,23 @@ pub enum ThemeMode {
     #[default]
     Light,
     Dark,
+    System,
 }
 
 impl ThemeMode {
     pub fn toggled(self) -> Self {
         match self {
             Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
+            Self::Dark => Self::System,
+            Self::System => Self::Light,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+            Self::System => "Follow Windows",
         }
     }
 }
@@ -84,6 +128,10 @@ impl ThemeMode {
 #[serde(default)]
 pub struct GeneralConfig {
     pub enabled: bool,
+    pub language: Language,
+    pub tile_without_pin: bool,
+    pub pause_on_fullscreen: bool,
+    pub show_osd: bool,
     pub gap_px: i32,
     pub anchor_side: AnchorSide,
     pub anchor_size_percent: u8,
@@ -96,6 +144,10 @@ impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            language: Language::En,
+            tile_without_pin: false,
+            pause_on_fullscreen: true,
+            show_osd: true,
             gap_px: 0,
             anchor_side: AnchorSide::Left,
             anchor_size_percent: 30,
@@ -121,9 +173,9 @@ impl Default for HotkeysConfig {
         Self {
             pin_left: "Super+Alt+Left".to_string(),
             pin_right: "Super+Alt+Right".to_string(),
-            unpin: "Super+Alt+Down".to_string(),
+            unpin: "Super+Alt+U".to_string(),
             toggle_pause: "Super+Alt+P".to_string(),
-            retile: "Super+Alt+R".to_string(),
+            retile: "Super+Alt+T".to_string(),
         }
     }
 }
@@ -361,9 +413,11 @@ mod tests {
 
     #[test]
     fn default_config_roundtrip() {
-        let cfg = AppConfig::default();
+        let mut cfg = AppConfig::default();
+        cfg.general.language = Language::Id;
         let raw = toml::to_string_pretty(&cfg).expect("serialize");
         let parsed: AppConfig = toml::from_str(&raw).expect("deserialize");
+        assert_eq!(parsed.general.language, Language::Id);
         assert_eq!(parsed.general.gap_px, 0);
         assert_eq!(parsed.rules.len(), 1);
         assert!(parsed.rules[0].matches("WhatsApp.exe", "WhatsApp - Voice Call"));
@@ -374,6 +428,9 @@ mod tests {
     fn legacy_config_loads_and_display_settings_roundtrip() {
         let legacy = "[general]\nanchor_size_percent = 40\nremaining_mode = 'split'\n";
         let mut cfg: AppConfig = toml::from_str(legacy).unwrap();
+        assert_eq!(cfg.general.language, Language::En);
+        assert!(!cfg.general.tile_without_pin);
+        assert!(cfg.general.pause_on_fullscreen);
         assert_eq!(cfg.display_settings("Display A").anchor_size_percent, 40);
         assert_eq!(
             cfg.display_settings("Display A").remaining_mode,

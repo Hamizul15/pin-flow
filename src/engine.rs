@@ -1,4 +1,5 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
+use crate::i18n::tr;
 use crate::layout::engine::compute_layout;
 use crate::state::{
     EngineCommand, EngineSnapshot, HotkeyBindingStatus, MonitorInfo, PinSource, PinnedTarget,
@@ -26,6 +27,7 @@ pub trait DesktopBackend {
     fn windows(&self) -> Vec<WindowInfo>;
     fn monitors(&self) -> Vec<MonitorInfo>;
     fn foreground(&self) -> Option<isize>;
+    fn is_fullscreen_active(&self, monitors: &[MonitorInfo]) -> bool;
     fn process_id(&self, hwnd: isize) -> Option<u32>;
     fn capture(&self, window: &WindowInfo) -> Result<SavedWindow, String>;
     fn apply(&mut self, hwnd: isize, rect: PixelRect) -> Result<(), String>;
@@ -42,6 +44,9 @@ impl DesktopBackend for WindowsDesktop {
     }
     fn foreground(&self) -> Option<isize> {
         get_foreground_hwnd()
+    }
+    fn is_fullscreen_active(&self, monitors: &[MonitorInfo]) -> bool {
+        crate::win32::window::is_foreground_fullscreen(monitors)
     }
     fn process_id(&self, raw: isize) -> Option<u32> {
         let hwnd = hwnd_from_isize(raw);
@@ -88,14 +93,18 @@ pub struct LayoutCoordinator<B: DesktopBackend = WindowsDesktop> {
     desktop: B,
     paused: bool,
     pins: HashMap<String, PinnedTarget>,
+    pin_pids: HashMap<isize, u32>,
+    parked_pins: Vec<(String, PinnedTarget, u32)>,
     // Keep identities through minimize/hide. A closed or recycled HWND must not inherit suppression.
     suppressed: HashMap<isize, (u32, String)>,
     originals: HashMap<isize, SavedWindow>,
     last_remaining_fg: Option<isize>,
     last_retile_at: Instant,
+    window_order: Vec<(isize, u32)>,
     hotkey_status: Vec<HotkeyBindingStatus>,
     selected_monitor: Option<String>,
     last_error: Option<String>,
+    last_error_process: Option<String>,
 }
 
 impl LayoutCoordinator<WindowsDesktop> {
@@ -120,13 +129,17 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             desktop,
             paused,
             pins: HashMap::new(),
+            pin_pids: HashMap::new(),
+            parked_pins: Vec::new(),
             suppressed: HashMap::new(),
             originals: HashMap::new(),
             last_remaining_fg: None,
             last_retile_at: Instant::now() - Duration::from_secs(10),
+            window_order: Vec::new(),
             hotkey_status: Vec::new(),
             selected_monitor,
             last_error: None,
+            last_error_process: None,
         }
     }
 
@@ -139,11 +152,12 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                 source,
             } => self.pin(hwnd, side, size_percent, source),
             EngineCommand::PinForeground { side } => {
+                let t = tr(self.language());
                 let Some(hwnd) = self.desktop.foreground() else {
-                    return self.error("No active window to pin.");
+                    return self.error(t.err_no_active_window);
                 };
                 let Some(win) = self.desktop.windows().into_iter().find(|w| w.hwnd == hwnd) else {
-                    return self.error("The active window cannot be pinned.");
+                    return self.error(t.err_active_cannot_pin);
                 };
                 let name = self
                     .desktop
@@ -182,7 +196,8 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                         pin.source = PinSource::Manual;
                     }
                 }
-                self.evaluate(true, Some("Pinned side updated.".into()))
+                let msg = tr(self.language()).msg_side_updated.into();
+                self.evaluate(true, Some(msg))
             }
             EngineCommand::UpdatePinned { side, size_percent } => {
                 if let Some(name) = self.current_monitor() {
@@ -193,17 +208,20 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                         pin.source = PinSource::Manual;
                     }
                 }
-                self.evaluate(true, Some("Pinned size and side updated.".into()))
+                let msg = tr(self.language()).msg_size_side_updated.into();
+                self.evaluate(true, Some(msg))
             }
             EngineCommand::ResumeRules => {
                 if let Some(name) = self.current_monitor() {
                     self.suppressed.retain(|_, (_, monitor)| *monitor != name);
                 }
-                self.evaluate(true, Some("Auto rules re-enabled for this display.".into()))
+                let msg = tr(self.language()).msg_rules_reenabled.into();
+                self.evaluate(true, Some(msg))
             }
             EngineCommand::RestoreLayout => self.restore_layout(),
             EngineCommand::DismissError => {
                 self.last_error = None;
+                self.last_error_process = None;
                 self.evaluate(false, None)
             }
             EngineCommand::SelectMonitor(name) => {
@@ -216,7 +234,10 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             }
             EngineCommand::TogglePause => self.set_paused(!self.paused),
             EngineCommand::SetPaused(p) => self.set_paused(p),
-            EngineCommand::Retile => self.evaluate(true, Some("Windows arranged.".into())),
+            EngineCommand::Retile => {
+                let msg = tr(self.language()).msg_windows_arranged.into();
+                self.evaluate(true, Some(msg))
+            }
             EngineCommand::RefreshSnapshot => self.evaluate(false, None),
             EngineCommand::ConfigChanged => {
                 self.paused = !self
@@ -227,8 +248,16 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                 self.evaluate(true, None)
             }
             EngineCommand::WinEvent(kind) => self.handle_event(kind),
+            EngineCommand::HotkeyTriggered(inner) => self.handle_command(*inner),
             EngineCommand::ShowSettings | EngineCommand::Quit => false,
         }
+    }
+
+    fn language(&self) -> Language {
+        self.config
+            .read()
+            .map(|c| c.general.language)
+            .unwrap_or(Language::En)
     }
 
     fn unpin_selected(&mut self) -> bool {
@@ -240,12 +269,8 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                 self.suppressed.insert(pin.hwnd, (pid, name));
             }
         }
-        self.evaluate(
-            true,
-            Some(
-                "Window unpinned. Auto rules for this window are suspended until it closes.".into(),
-            ),
-        )
+        let msg = tr(self.language()).msg_unpinned.into();
+        self.evaluate(true, Some(msg))
     }
 
     fn pin(
@@ -255,11 +280,12 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
         size_percent: u8,
         source: PinSource,
     ) -> bool {
+        let t = tr(self.language());
         if self.paused {
-            return self.error("Resume auto-layout before pinning a window.");
+            return self.error(t.err_resume_before_pin);
         }
         let Some(win) = self.desktop.windows().into_iter().find(|w| w.hwnd == hwnd) else {
-            return self.error("Selected window is no longer visible or open.");
+            return self.error(t.err_window_closed);
         };
         let Some(mon) = self
             .desktop
@@ -267,10 +293,13 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             .into_iter()
             .find(|m| m.handle == win.monitor_handle)
         else {
-            return self.error("The window's display is no longer connected.");
+            return self.error(t.err_display_disconnected);
         };
         self.suppressed.remove(&hwnd);
+        self.parked_pins
+            .retain(|(m, p, _)| m != &mon.name && p.hwnd != hwnd);
         self.pins.retain(|_, pin| pin.hwnd != hwnd);
+        self.pin_pids.insert(hwnd, win.pid);
         self.pins.insert(
             mon.name.clone(),
             PinnedTarget {
@@ -281,7 +310,8 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             },
         );
         self.selected_monitor = Some(mon.name);
-        self.evaluate(true, Some("Window pinned.".into()))
+        let msg = t.msg_window_pinned.into();
+        self.evaluate(true, Some(msg))
     }
 
     fn current_monitor(&self) -> Option<String> {
@@ -298,15 +328,11 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
         if let Ok(mut cfg) = self.config.write() {
             cfg.general.enabled = !paused;
         }
+        let t = tr(self.language());
         self.evaluate(
             !paused,
             Some(
-                if paused {
-                    "Auto-layout paused."
-                } else {
-                    "Auto-layout resumed."
-                }
-                .into(),
+                if paused { t.msg_paused } else { t.msg_resumed }.into(),
             ),
         )
     }
@@ -315,12 +341,88 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
         if let WinEventKind::Foreground(hwnd) = kind {
             self.last_remaining_fg = Some(hwnd);
         }
+        if let WinEventKind::MoveSizeEnd(hwnd) = kind {
+            if !self.paused {
+                self.sync_pinned_from_desktop_drag(hwnd);
+            }
+        }
         let apply = !self.paused
             && match kind {
-                WinEventKind::Destroy(_) | WinEventKind::HideOrMinimize(_) => true,
+                WinEventKind::Destroy(_)
+                | WinEventKind::HideOrMinimize(_)
+                | WinEventKind::MoveSizeEnd(_) => true,
                 _ => self.last_retile_at.elapsed() >= Duration::from_millis(80),
             };
         self.evaluate(apply, None)
+    }
+
+    fn sync_pinned_from_desktop_drag(&mut self, hwnd: isize) {
+        let Ok(cfg) = self.config.read() else {
+            return;
+        };
+        let monitors = self.desktop.monitors();
+        if cfg.general.pause_on_fullscreen && self.desktop.is_fullscreen_active(&monitors) {
+            return;
+        }
+        let windows = self.desktop.windows();
+        let Some(win) = windows.iter().find(|w| w.hwnd == hwnd) else {
+            return;
+        };
+        let Some(mon) = monitors.iter().find(|m| m.handle == win.monitor_handle) else {
+            return;
+        };
+        let Some((current_mon, mut pin)) = self
+            .pins
+            .iter()
+            .find(|(_, p)| p.hwnd == hwnd)
+            .map(|(name, p)| (name.clone(), p.clone()))
+        else {
+            return;
+        };
+
+        let gap = cfg.display_settings(&mon.name).gap_px.max(0);
+        let (new_pct, new_side) = if pin.side.is_vertical() {
+            let inner_h = (mon.work_area.height() - 2 * gap).max(200);
+            let available_h = (inner_h - gap).max(200);
+            let raw_pct =
+                ((win.rect.height() as f32 * 100.0) / available_h as f32).round() as i32;
+            let pct = raw_pct.clamp(15, 70) as u8;
+            let dist_top = (win.rect.top - (mon.work_area.top + gap)).abs();
+            let dist_bottom = (win.rect.bottom - (mon.work_area.bottom - gap)).abs();
+            let side = if dist_bottom + 24 < dist_top {
+                crate::config::AnchorSide::Bottom
+            } else if dist_top + 24 < dist_bottom {
+                crate::config::AnchorSide::Top
+            } else {
+                pin.side
+            };
+            (pct, side)
+        } else {
+            let inner_w = (mon.work_area.width() - 2 * gap).max(200);
+            let available_w = (inner_w - gap).max(200);
+            let raw_pct = ((win.rect.width() as f32 * 100.0) / available_w as f32).round() as i32;
+            let pct = raw_pct.clamp(15, 70) as u8;
+            let dist_left = (win.rect.left - (mon.work_area.left + gap)).abs();
+            let dist_right = (win.rect.right - (mon.work_area.right - gap)).abs();
+            let side = if dist_right + 24 < dist_left {
+                crate::config::AnchorSide::Right
+            } else if dist_left + 24 < dist_right {
+                crate::config::AnchorSide::Left
+            } else {
+                pin.side
+            };
+            (pct, side)
+        };
+
+        if new_pct != pin.size_percent || new_side != pin.side || current_mon != mon.name {
+            pin.size_percent = new_pct;
+            pin.side = new_side;
+            pin.source = PinSource::Manual;
+            if current_mon != mon.name {
+                self.pins.remove(&current_mon);
+            }
+            self.pins.insert(mon.name.clone(), pin);
+        }
     }
 
     pub fn refresh_snapshot_only(&mut self) {
@@ -329,8 +431,10 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
 
     fn error(&mut self, message: &str) -> bool {
         self.last_error = Some(message.into());
+        self.last_error_process = None;
         if let Ok(mut snap) = self.snapshot.write() {
             snap.last_error = Some(message.into());
+            snap.last_error_process = None;
             snap.loading = false;
         }
         true
@@ -342,6 +446,8 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             cfg.general.enabled = false;
         }
         self.pins.clear();
+        self.parked_pins.clear();
+        self.pin_pids.clear();
         let saved: Vec<_> = self.originals.values().cloned().collect();
         let mut errors = Vec::new();
         for item in saved {
@@ -356,15 +462,14 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                 Err(err) => errors.push(err),
             }
         }
-        self.evaluate(
-            false,
-            Some("Previous layout restored. Auto-layout is paused.".into()),
-        );
+        let t = tr(self.language());
+        self.evaluate(false, Some(t.msg_restored.into()));
         if !errors.is_empty() {
-            return self.error(&format!(
-                "Some windows could not be restored. Retry Restore. {}",
-                errors.join(" • ")
-            ));
+            let prefix = match self.language() {
+                Language::En => "Some windows could not be restored. Retry Restore.",
+                Language::Id => "Sebagian jendela tidak dapat dipulihkan. Coba Pulihkan lagi.",
+            };
+            return self.error(&format!("{prefix} {}", errors.join(" • ")));
         }
         true
     }
@@ -375,7 +480,24 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             Err(_) => return false,
         };
         let monitors = self.desktop.monitors();
-        let windows = self.desktop.windows();
+        let mut windows = self.desktop.windows();
+        self.window_order
+            .retain(|(hwnd, pid)| self.desktop.process_id(*hwnd) == Some(*pid));
+        for w in &windows {
+            if !self.window_order.iter().any(|(hwnd, _)| *hwnd == w.hwnd) {
+                self.window_order.push((w.hwnd, w.pid));
+            }
+        }
+        windows.sort_by_key(|w| {
+            self.window_order
+                .iter()
+                .position(|(hwnd, _)| *hwnd == w.hwnd)
+                .unwrap_or(usize::MAX)
+        });
+        let fullscreen_paused = !self.paused
+            && cfg.general.pause_on_fullscreen
+            && self.desktop.is_fullscreen_active(&monitors);
+        let effective_paused = self.paused || fullscreen_paused;
         self.suppressed
             .retain(|hwnd, (pid, _)| self.desktop.process_id(*hwnd) == Some(*pid));
         for (hwnd, (_, name)) in &mut self.suppressed {
@@ -390,24 +512,53 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
         }
         self.originals
             .retain(|hwnd, saved| self.desktop.process_id(*hwnd) == Some(saved.pid));
+        self.pin_pids
+            .retain(|hwnd, pid| self.desktop.process_id(*hwnd) == Some(*pid));
+        self.parked_pins
+            .retain(|(_, pin, pid)| self.desktop.process_id(pin.hwnd) == Some(*pid));
 
-        // Manual pins follow their window when it moves between monitors.
+        // Manual pins follow their window when it moves between monitors, and survive
+        // minimize / Virtual Desktop cloaking while their process/HWND stays alive.
         let old_pins = std::mem::take(&mut self.pins);
         let previous_auto: HashMap<_, _> = old_pins
             .iter()
             .filter(|(_, pin)| matches!(pin.source, PinSource::AutoRule(_)))
             .map(|(name, pin)| (name.clone(), pin.hwnd))
             .collect();
-        for pin in old_pins.into_values() {
-            if matches!(pin.source, PinSource::Manual) || self.paused {
+        for (old_mon, pin) in old_pins {
+            if matches!(pin.source, PinSource::Manual) || effective_paused {
                 if let Some(win) = windows.iter().find(|w| w.hwnd == pin.hwnd) {
+                    self.pin_pids.insert(win.hwnd, win.pid);
                     if let Some(mon) = monitors.iter().find(|m| m.handle == win.monitor_handle) {
                         self.pins.entry(mon.name.clone()).or_insert(pin);
+                    }
+                } else if let Some(&pid) = self.pin_pids.get(&pin.hwnd) {
+                    if self.desktop.process_id(pin.hwnd) == Some(pid)
+                        && !self.parked_pins.iter().any(|(_, p, _)| p.hwnd == pin.hwnd)
+                    {
+                        self.parked_pins.push((old_mon, pin, pid));
                     }
                 }
             }
         }
-        if !self.paused {
+        let parked = std::mem::take(&mut self.parked_pins);
+        for (parked_mon, pin, pid) in parked {
+            if let Some(win) = windows
+                .iter()
+                .find(|w| w.hwnd == pin.hwnd && w.pid == pid)
+            {
+                if let Some(mon) = monitors.iter().find(|m| m.handle == win.monitor_handle) {
+                    if !self.pins.contains_key(&mon.name) {
+                        self.pins.insert(mon.name.clone(), pin);
+                        continue;
+                    }
+                }
+            }
+            if self.desktop.process_id(pin.hwnd) == Some(pid) {
+                self.parked_pins.push((parked_mon, pin, pid));
+            }
+        }
+        if !effective_paused {
             for mon in &monitors {
                 if self.pins.contains_key(&mon.name) {
                     continue;
@@ -419,6 +570,7 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                     &self.suppressed,
                     previous_auto.get(&mon.name).copied(),
                 ) {
+                    self.pin_pids.insert(win.hwnd, win.pid);
                     self.pins.insert(
                         mon.name.clone(),
                         PinnedTarget {
@@ -447,12 +599,16 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             .cloned();
         let mut placements = Vec::new();
         let mut errors = Vec::new();
-        if apply && !self.paused {
+        let mut error_process: Option<String> = None;
+        if apply && !effective_paused {
             self.last_retile_at = Instant::now();
         }
         for mon in &monitors {
             let settings = cfg.display_settings(&mon.name);
             let pin = self.pins.get(&mon.name);
+            if pin.is_none() && !cfg.general.tile_without_pin {
+                continue;
+            }
             let remaining: Vec<_> = windows
                 .iter()
                 .filter(|w| w.monitor_handle == mon.handle)
@@ -479,7 +635,7 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                 let Some(win) = windows.iter().find(|w| w.hwnd == target.hwnd) else {
                     continue;
                 };
-                if apply && !self.paused && !rects_close(win.rect, target.rect) {
+                if apply && !effective_paused && !rects_close(win.rect, target.rect) {
                     if !self.originals.contains_key(&win.hwnd) {
                         match self.desktop.capture(win) {
                             Ok(saved) => {
@@ -493,6 +649,9 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
                     }
                     if let Err(err) = self.desktop.apply(target.hwnd, target.rect) {
                         errors.push(format!("{} — {err}", win.title));
+                        if error_process.is_none() {
+                            error_process = Some(win.process_name.clone());
+                        }
                         continue;
                     }
                 }
@@ -516,31 +675,34 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             .as_ref()
             .and_then(|p| windows.iter().find(|w| w.hwnd == p.hwnd))
             .cloned();
-        if apply && !self.paused {
+        if apply && !effective_paused {
             self.last_error = None;
+            self.last_error_process = None;
         }
         if !errors.is_empty() {
             self.last_error = Some(errors.join(" • "));
+            self.last_error_process = error_process;
         }
+        let lang = cfg.general.language;
+        let t = tr(lang);
         let status = if self.last_error.is_some() {
-            "Some windows could not be arranged. Check the error above.".into()
+            t.msg_some_arrange_failed.into()
+        } else if fullscreen_paused {
+            t.msg_paused_fullscreen.into()
         } else {
             message.unwrap_or_else(|| {
                 if self.paused {
-                    "Auto-layout paused.".into()
+                    t.msg_paused.into()
                 } else if let Some(win) = &pinned_window {
-                    format!("Pinned {}", win.title)
+                    t.pinned_status(lang, &win.title)
                 } else {
-                    format!(
-                        "Monitoring {} windows on {} displays",
-                        windows.len(),
-                        monitors.len()
-                    )
+                    t.monitoring_status(lang, windows.len(), monitors.len())
                 }
             })
         };
         if let Ok(mut snap) = self.snapshot.write() {
             snap.paused = self.paused;
+            snap.fullscreen_paused = fullscreen_paused;
             snap.loading = false;
             snap.pinned = pinned;
             snap.pinned_window = pinned_window;
@@ -562,6 +724,7 @@ impl<B: DesktopBackend> LayoutCoordinator<B> {
             snap.hotkey_status = self.hotkey_status.clone();
             snap.status_message = status;
             snap.last_error = self.last_error.clone();
+            snap.last_error_process = self.last_error_process.clone();
         }
         true
     }
@@ -610,6 +773,7 @@ mod tests {
         hidden: HashMap<isize, u32>,
         moved: Vec<(isize, PixelRect)>,
         restored: Vec<SavedWindow>,
+        fullscreen_active: bool,
         fail_apply: bool,
         fail_restore: bool,
     }
@@ -625,6 +789,9 @@ mod tests {
                 .iter()
                 .find(|w| w.is_foreground)
                 .map(|w| w.hwnd)
+        }
+        fn is_fullscreen_active(&self, _monitors: &[MonitorInfo]) -> bool {
+            self.fullscreen_active
         }
         fn process_id(&self, hwnd: isize) -> Option<u32> {
             self.windows
@@ -896,6 +1063,7 @@ mod tests {
         e.handle_command(EngineCommand::Retile);
         let snap = e.snapshot.read().unwrap();
         assert!(snap.last_error.as_ref().unwrap().contains("access denied"));
+        assert_eq!(snap.last_error_process.as_deref(), Some("example.exe"));
         assert!(!snap.status_message.contains("Windows arranged."));
     }
     #[test]
@@ -951,5 +1119,152 @@ mod tests {
             .as_ref()
             .unwrap()
             .contains("Resume"));
+    }
+
+    #[test]
+    fn skips_tiling_when_no_window_is_pinned_unless_enabled() {
+        let mut e = engine();
+        e.config.write().unwrap().rules.clear();
+        e.pins.clear();
+        e.handle_command(EngineCommand::Retile);
+        assert!(e.desktop.moved.is_empty());
+        assert!(e.snapshot.read().unwrap().placements.is_empty());
+
+        e.config.write().unwrap().general.tile_without_pin = true;
+        e.handle_command(EngineCommand::Retile);
+        assert!(!e.desktop.moved.is_empty());
+        assert!(!e.snapshot.read().unwrap().placements.is_empty());
+    }
+
+    #[test]
+    fn pauses_tiling_during_fullscreen_and_resumes_afterward() {
+        let mut e = engine();
+        e.desktop.fullscreen_active = true;
+        e.handle_command(EngineCommand::Retile);
+        assert!(e.desktop.moved.is_empty());
+        let snap = e.snapshot.read().unwrap();
+        assert!(snap.fullscreen_paused);
+        assert!(!snap.paused);
+        assert!(snap.status_message.contains("fullscreen"));
+        drop(snap);
+
+        e.desktop.fullscreen_active = false;
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::Foreground(102)));
+        assert!(!e.desktop.moved.is_empty());
+        assert!(!e.snapshot.read().unwrap().fullscreen_paused);
+    }
+
+    #[test]
+    fn split_order_stays_stable_across_z_order_changes() {
+        let mut e = engine();
+        e.config.write().unwrap().displays.insert(
+            "Display A".into(),
+            DisplayConfig {
+                remaining_mode: RemainingMode::Split,
+                ..Default::default()
+            },
+        );
+        let mut w3 = window(103, 1);
+        w3.is_foreground = false;
+        e.desktop.windows.push(w3);
+        e.handle_command(EngineCommand::Retile);
+
+        let rect_102 = e.desktop.windows.iter().find(|w| w.hwnd == 102).unwrap().rect;
+        let rect_103 = e.desktop.windows.iter().find(|w| w.hwnd == 103).unwrap().rect;
+        assert_ne!(rect_102, rect_103);
+
+        // Simulate Windows Z-order change when user clicks window 103.
+        let pos_102 = e.desktop.windows.iter().position(|w| w.hwnd == 102).unwrap();
+        let pos_103 = e.desktop.windows.iter().position(|w| w.hwnd == 103).unwrap();
+        e.desktop.windows.swap(pos_102, pos_103);
+        for w in &mut e.desktop.windows {
+            w.is_foreground = w.hwnd == 103;
+        }
+        e.last_retile_at = Instant::now() - Duration::from_secs(1);
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::Foreground(103)));
+
+        assert_eq!(
+            e.desktop.windows.iter().find(|w| w.hwnd == 102).unwrap().rect,
+            rect_102
+        );
+        assert_eq!(
+            e.desktop.windows.iter().find(|w| w.hwnd == 103).unwrap().rect,
+            rect_103
+        );
+    }
+
+    #[test]
+    fn manual_pin_survives_minimize_and_restores_when_shown_again() {
+        let mut e = engine();
+        e.config.write().unwrap().rules.clear();
+        e.handle_command(EngineCommand::PinWindow {
+            hwnd: 101,
+            side: AnchorSide::Left,
+            size_percent: 35,
+            source: PinSource::Manual,
+        });
+        assert_eq!(e.pins["Display A"].hwnd, 101);
+
+        let idx = e
+            .desktop
+            .windows
+            .iter()
+            .position(|w| w.hwnd == 101)
+            .unwrap();
+        let w = e.desktop.windows.remove(idx);
+        e.desktop.hidden.insert(w.hwnd, w.pid);
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::HideOrMinimize(101)));
+        assert!(!e.pins.contains_key("Display A"));
+        assert_eq!(e.parked_pins.len(), 1);
+
+        e.desktop.hidden.remove(&101);
+        e.desktop.windows.push(w);
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::Show(101)));
+        assert_eq!(e.pins["Display A"].hwnd, 101);
+        assert_eq!(e.pins["Display A"].size_percent, 35);
+        assert!(matches!(e.pins["Display A"].source, PinSource::Manual));
+    }
+
+    #[test]
+    fn desktop_drag_of_pinned_window_updates_size_and_side() {
+        let mut e = engine();
+        e.handle_command(EngineCommand::PinWindow {
+            hwnd: 101,
+            side: AnchorSide::Left,
+            size_percent: 30,
+            source: PinSource::Manual,
+        });
+
+        // User drags the right edge of pinned window 101 to ~50% width (960px).
+        e.desktop
+            .windows
+            .iter_mut()
+            .find(|w| w.hwnd == 101)
+            .unwrap()
+            .rect = PixelRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 1080,
+        };
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::MoveSizeEnd(101)));
+        assert_eq!(e.pins["Display A"].size_percent, 50);
+        assert_eq!(e.pins["Display A"].side, AnchorSide::Left);
+
+        // User drags pinned window 101 to the right edge at ~40% width (768px).
+        e.desktop
+            .windows
+            .iter_mut()
+            .find(|w| w.hwnd == 101)
+            .unwrap()
+            .rect = PixelRect {
+            left: 1152,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        e.handle_command(EngineCommand::WinEvent(WinEventKind::MoveSizeEnd(101)));
+        assert_eq!(e.pins["Display A"].size_percent, 40);
+        assert_eq!(e.pins["Display A"].side, AnchorSide::Right);
     }
 }

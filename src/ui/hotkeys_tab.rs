@@ -1,11 +1,13 @@
 use crate::config::{AppConfig, HotkeysConfig};
-use crate::hotkey::parse_hotkey;
+use crate::hotkey::{parse_hotkey, HotkeyAction};
+use crate::i18n::{hotkey_action_label, tr};
 use crate::state::EngineSnapshot;
 use crate::ui::theme::ThemePalette;
 use egui::{Rounding, Stroke};
 
 pub enum HotkeysAction {
     None,
+    TextEdited,
     ApplyHotkeys,
     ResetDefaults,
     SuspendRecording,
@@ -87,18 +89,16 @@ pub fn render_hotkeys_tab(
         }
     });
 
+    let lang = cfg.general.language;
+    let t = tr(lang);
+
     ui.label(
-        egui::RichText::new("Shortcuts")
+        egui::RichText::new(t.hotkeys_title)
             .size(28.0)
             .strong()
             .color(palette.ink_primary),
     );
-    ui.label(
-        egui::RichText::new(
-            "Record a shortcut using Ctrl, Alt, or Win with a key. Press Escape to cancel. Super means the Windows key.",
-        )
-        .color(palette.ink_secondary),
-    );
+    ui.label(egui::RichText::new(t.hotkeys_subtitle).color(palette.ink_secondary));
     ui.add_space(10.0);
 
     egui::Frame::none()
@@ -109,15 +109,31 @@ pub fn render_hotkeys_tab(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let rows: [(&str, &mut String, usize); 5] = [
-                ("Pin Active Window Left", &mut cfg.hotkeys.pin_left, 0),
-                ("Pin Active Window Right", &mut cfg.hotkeys.pin_right, 1),
-                ("Unpin Active Anchor", &mut cfg.hotkeys.unpin, 2),
                 (
-                    "Pause / Resume Auto-Layout",
+                    hotkey_action_label(lang, HotkeyAction::PinLeft),
+                    &mut cfg.hotkeys.pin_left,
+                    0,
+                ),
+                (
+                    hotkey_action_label(lang, HotkeyAction::PinRight),
+                    &mut cfg.hotkeys.pin_right,
+                    1,
+                ),
+                (
+                    hotkey_action_label(lang, HotkeyAction::Unpin),
+                    &mut cfg.hotkeys.unpin,
+                    2,
+                ),
+                (
+                    hotkey_action_label(lang, HotkeyAction::TogglePause),
                     &mut cfg.hotkeys.toggle_pause,
                     3,
                 ),
-                ("Re-tile All Windows", &mut cfg.hotkeys.retile, 4),
+                (
+                    hotkey_action_label(lang, HotkeyAction::Retile),
+                    &mut cfg.hotkeys.retile,
+                    4,
+                ),
             ];
 
             for (label, field, idx) in rows {
@@ -127,48 +143,72 @@ pub fn render_hotkeys_tab(
                         .color(palette.ink_primary),
                 );
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled(
+                    let edit_resp = ui.add_enabled(
                         recording.is_none(),
                         egui::TextEdit::singleline(field)
                             .font(egui::TextStyle::Monospace)
                             .desired_width(170.0),
                     );
+                    if edit_resp.changed() && matches!(action, HotkeysAction::None) {
+                        action = HotkeysAction::TextEdited;
+                    }
                     if ui
-                        .add_enabled(recording.is_none(), egui::Button::new("Record"))
+                        .add_enabled(recording.is_none(), egui::Button::new(t.btn_record))
                         .clicked()
                     {
                         ui.ctx().data_mut(|d| d.insert_temp(record_id, idx));
                         action = HotkeysAction::SuspendRecording;
                     }
+                    if ui
+                        .add_enabled(
+                            recording.is_none() && !field.trim().is_empty(),
+                            egui::Button::new(t.btn_clear),
+                        )
+                        .clicked()
+                    {
+                        field.clear();
+                        action = HotkeysAction::ApplyHotkeys;
+                    }
                     if recording == Some(idx) {
-                        ui.label("Press a shortcut…");
+                        ui.label(t.hotkeys_press_prompt);
                     }
                 });
 
-                let parse_check = parse_hotkey(field.trim());
-                let status = snapshot.hotkey_status.get(idx);
-                match (parse_check, status) {
-                    (Err(err), _) => {
-                        ui.label(egui::RichText::new(err).small().color(palette.error));
-                    }
-                    (Ok(_), Some(st)) if st.registered && st.shortcut == field.trim() => {
-                        ui.label(
-                            egui::RichText::new("Registered")
-                                .small()
-                                .strong()
-                                .color(palette.status_active),
-                        );
-                    }
-                    (Ok(_), Some(st)) if !st.registered && st.shortcut == field.trim() => {
-                        let msg = st.error.as_deref().unwrap_or("Failed to register");
-                        ui.label(egui::RichText::new(msg).small().color(palette.error));
-                    }
-                    (Ok(_), _) => {
-                        ui.label(
-                            egui::RichText::new("Pending Apply")
-                                .small()
-                                .color(palette.ink_secondary),
-                        );
+                if field.trim().is_empty() {
+                    let status = snapshot.hotkey_status.get(idx);
+                    let is_pending = status.is_some_and(|st| !st.shortcut.is_empty());
+                    let (msg, color) = if is_pending {
+                        (t.hotkeys_pending_unbound, palette.ink_secondary)
+                    } else {
+                        (t.hotkeys_unbound, palette.ink_secondary)
+                    };
+                    ui.label(egui::RichText::new(msg).small().color(color));
+                } else {
+                    let parse_check = parse_hotkey(field.trim());
+                    let status = snapshot.hotkey_status.get(idx);
+                    match (parse_check, status) {
+                        (Err(err), _) => {
+                            ui.label(egui::RichText::new(err).small().color(palette.error));
+                        }
+                        (Ok(_), Some(st)) if st.registered && st.shortcut == field.trim() => {
+                            ui.label(
+                                egui::RichText::new(t.hotkeys_registered)
+                                    .small()
+                                    .strong()
+                                    .color(palette.status_active),
+                            );
+                        }
+                        (Ok(_), Some(st)) if !st.registered && st.shortcut == field.trim() => {
+                            let msg = st.error.as_deref().unwrap_or(t.hotkeys_failed_default);
+                            ui.label(egui::RichText::new(msg).small().color(palette.error));
+                        }
+                        (Ok(_), _) => {
+                            ui.label(
+                                egui::RichText::new(t.hotkeys_pending_apply)
+                                    .small()
+                                    .color(palette.ink_secondary),
+                            );
+                        }
                     }
                 }
                 ui.add_space(8.0);
@@ -179,7 +219,8 @@ pub fn render_hotkeys_tab(
             ui.add_enabled_ui(recording.is_none(), |ui| {
                 ui.horizontal(|ui| {
                     let apply_btn = egui::Button::new(
-                        egui::RichText::new("Apply Shortcuts").color(palette.ink_button_on_accent),
+                        egui::RichText::new(t.btn_apply_shortcuts)
+                            .color(palette.ink_button_on_accent),
                     )
                     .fill(palette.accent_anchor)
                     .rounding(Rounding::same(5.0));
@@ -187,7 +228,7 @@ pub fn render_hotkeys_tab(
                         action = HotkeysAction::ApplyHotkeys;
                     }
 
-                    if ui.button("Reset to Defaults").clicked() {
+                    if ui.button(t.btn_reset_defaults).clicked() {
                         cfg.hotkeys = HotkeysConfig::default();
                         action = HotkeysAction::ResetDefaults;
                     }

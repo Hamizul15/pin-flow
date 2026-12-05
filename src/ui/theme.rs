@@ -1,5 +1,7 @@
 use crate::config::ThemeMode;
 use egui::{Color32, Margin, Rounding, Stroke, Style, Visuals};
+use windows::core::w;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
@@ -22,9 +24,40 @@ pub struct ThemePalette {
     pub error_soft: Color32,
 }
 
+pub fn windows_uses_dark_theme() -> bool {
+    let mut value: u32 = 1;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let res = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut std::ffi::c_void),
+            Some(&mut size),
+        )
+    };
+    res.is_ok() && value == 0
+}
+
+pub fn resolved_theme_mode(mode: ThemeMode) -> ThemeMode {
+    match mode {
+        ThemeMode::Light => ThemeMode::Light,
+        ThemeMode::Dark => ThemeMode::Dark,
+        ThemeMode::System => {
+            if windows_uses_dark_theme() {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            }
+        }
+    }
+}
+
 impl ThemePalette {
     pub fn for_mode(mode: ThemeMode) -> Self {
-        match mode {
+        match resolved_theme_mode(mode) {
             ThemeMode::Light => Self {
                 canvas: Color32::from_rgb(241, 244, 248),
                 surface: Color32::from_rgb(255, 255, 255),
@@ -44,7 +77,7 @@ impl ThemePalette {
                 error: Color32::from_rgb(196, 43, 28),
                 error_soft: Color32::from_rgb(253, 231, 233),
             },
-            ThemeMode::Dark => Self {
+            ThemeMode::Dark | ThemeMode::System => Self {
                 canvas: Color32::from_rgb(32, 32, 32),
                 surface: Color32::from_rgb(43, 43, 43),
                 surface_recessed: Color32::from_rgb(26, 26, 26),
@@ -101,9 +134,18 @@ pub fn install_windows_fonts(ctx: &egui::Context) {
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> ThemePalette {
-    let p = ThemePalette::for_mode(mode);
-    let mut visuals = match mode {
-        ThemeMode::Light => Visuals::light(),
+    let resolved = resolved_theme_mode(mode);
+    let p = ThemePalette::for_mode(resolved);
+    let cache_id = egui::Id::new("pinflow_applied_theme");
+    let already_applied = ctx
+        .data_mut(|d| d.get_temp::<ThemeMode>(cache_id))
+        .is_some_and(|prev| prev == resolved);
+    if already_applied {
+        return p;
+    }
+
+    let mut visuals = match resolved {
+        ThemeMode::Light | ThemeMode::System => Visuals::light(),
         ThemeMode::Dark => Visuals::dark(),
     };
 
@@ -159,6 +201,7 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> ThemePalette {
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.window_margin = Margin::same(16.0);
     ctx.set_style(style);
+    ctx.data_mut(|d| d.insert_temp(cache_id, resolved));
 
     p
 }

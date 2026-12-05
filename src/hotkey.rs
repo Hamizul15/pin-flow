@@ -70,9 +70,9 @@ impl HotkeyController {
             if trimmed.is_empty() {
                 statuses.push(HotkeyBindingStatus {
                     action_label: action.label().to_string(),
-                    shortcut: "(Unbound)".to_string(),
+                    shortcut: String::new(),
                     registered: false,
-                    error: Some("No shortcut configured".to_string()),
+                    error: None,
                 });
                 continue;
             }

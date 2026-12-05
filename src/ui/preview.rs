@@ -1,4 +1,5 @@
 use crate::config::{AnchorSide, AppConfig, RemainingMode};
+use crate::i18n::{pin_source_label, remaining_mode_label, side_label, tr};
 use crate::layout::engine::compute_layout;
 use crate::state::{EngineCommand, EngineSnapshot, PixelRect};
 use crate::ui::theme::ThemePalette;
@@ -29,6 +30,9 @@ pub fn render_monitor_preview(
         mode_changed: None,
     };
 
+    let lang = cfg.general.language;
+    let t = tr(lang);
+
     let Some(monitor) = snapshot.active_monitor.as_ref() else {
         egui::Frame::none()
             .fill(palette.surface)
@@ -38,7 +42,7 @@ pub fn render_monitor_preview(
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new("Detecting connected displays...")
+                        egui::RichText::new(t.preview_detecting_displays)
                             .color(palette.ink_secondary),
                     );
                 });
@@ -52,7 +56,7 @@ pub fn render_monitor_preview(
                 .pinned_window
                 .as_ref()
                 .map(|w| w.title.clone())
-                .unwrap_or_else(|| "Pinned Window".to_string());
+                .unwrap_or_else(|| t.preview_pinned_window.to_string());
             (pin.side, pin.size_percent, Some(pin.hwnd), label, true)
         } else if let Some(sel) = selected_window_hwnd.and_then(|id| {
             snapshot
@@ -73,7 +77,7 @@ pub fn render_monitor_preview(
                 cfg.general.anchor_side,
                 cfg.general.anchor_size_percent,
                 None,
-                "No anchor pinned".to_string(),
+                t.preview_no_anchor.to_string(),
                 false,
             )
         };
@@ -88,7 +92,7 @@ pub fn render_monitor_preview(
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Display preview").size(17.0).strong());
+                    ui.label(egui::RichText::new(t.preview_title).size(17.0).strong());
                     ui.label(
                         egui::RichText::new(format!(
                             "{}   ·   {} × {}   ·   {}%",
@@ -106,22 +110,32 @@ pub fn render_monitor_preview(
                     let split_active = cfg.general.remaining_mode == RemainingMode::Split;
                     let focus_active = cfg.general.remaining_mode == RemainingMode::Focus;
 
-                    if mode_pill_btn(ui, palette, "Split", split_active)
-                        .on_hover_text("Arrange all eligible windows in the remaining space.")
-                        .clicked()
+                    if mode_pill_btn(
+                        ui,
+                        palette,
+                        remaining_mode_label(lang, RemainingMode::Split),
+                        split_active,
+                    )
+                    .on_hover_text(t.preview_split_tip)
+                    .clicked()
                         && !split_active
                     {
                         interaction.mode_changed = Some(RemainingMode::Split);
                     }
-                    if mode_pill_btn(ui, palette, "Focus", focus_active)
-                        .on_hover_text("Give the active application all remaining space.")
-                        .clicked()
+                    if mode_pill_btn(
+                        ui,
+                        palette,
+                        remaining_mode_label(lang, RemainingMode::Focus),
+                        focus_active,
+                    )
+                    .on_hover_text(t.preview_focus_tip)
+                    .clicked()
                         && !focus_active
                     {
                         interaction.mode_changed = Some(RemainingMode::Focus);
                     }
                     ui.label(
-                        egui::RichText::new("Layout")
+                        egui::RichText::new(t.preview_layout_label)
                             .small()
                             .color(palette.ink_secondary),
                     );
@@ -130,8 +144,8 @@ pub fn render_monitor_preview(
 
             ui.label(
                 egui::RichText::new(match cfg.general.remaining_mode {
-                    RemainingMode::Focus => "The active app fills the remaining space.",
-                    RemainingMode::Split => "All eligible apps share the remaining space.",
+                    RemainingMode::Focus => t.preview_focus_desc,
+                    RemainingMode::Split => t.preview_split_desc,
                 })
                 .small()
                 .color(palette.ink_secondary),
@@ -188,7 +202,7 @@ pub fn render_monitor_preview(
             painter.text(
                 Pos2::new(taskbar_draw.left() + 10.0, taskbar_draw.center().y),
                 Align2::LEFT_CENTER,
-                "Taskbar",
+                t.preview_taskbar,
                 FontId::proportional(10.5),
                 palette.ink_secondary,
             );
@@ -271,7 +285,11 @@ pub fn render_monitor_preview(
                     Align2::LEFT_CENTER,
                     format!(
                         "{} {}%",
-                        if is_live_pin { "Pinned" } else { "Preview" },
+                        if is_live_pin {
+                            t.preview_pinned_badge
+                        } else {
+                            t.preview_preview_badge
+                        },
                         active_pct
                     ),
                     FontId::proportional(10.5),
@@ -304,50 +322,103 @@ pub fn render_monitor_preview(
                 );
 
                 // Interactive split-handle along the inner edge of the anchor pane.
-                let divider_x = match active_side {
-                    AnchorSide::Left => a_draw.right() + 2.0,
-                    AnchorSide::Right => a_draw.left() - 2.0,
-                };
-                let handle_rect = Rect::from_center_size(
-                    Pos2::new(divider_x, work_draw.center().y),
-                    Vec2::new(10.0, work_draw.height()),
-                );
-                let handle_resp = ui.interact(
-                    handle_rect,
-                    ui.id().with("anchor_split_handle"),
-                    Sense::drag(),
-                );
-                if can_resize && (handle_resp.hovered() || handle_resp.dragged()) {
-                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                    painter.line_segment(
-                        [
-                            Pos2::new(divider_x, work_draw.top() + 4.0),
-                            Pos2::new(divider_x, work_draw.bottom() - 4.0),
-                        ],
-                        Stroke::new(2.5_f32, palette.accent_anchor),
-                    );
-                }
-                if can_resize && handle_resp.dragged() {
-                    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
-                        let rel = ((pointer.x - work_draw.left()) / work_draw.width().max(1.0))
-                            .clamp(0.0, 1.0);
-                        let raw_pct = match active_side {
-                            AnchorSide::Left => (rel * 100.0).round() as u8,
-                            AnchorSide::Right => ((1.0 - rel) * 100.0).round() as u8,
+                match active_side {
+                    AnchorSide::Left | AnchorSide::Right => {
+                        let divider_x = match active_side {
+                            AnchorSide::Left => a_draw.right() + 2.0,
+                            AnchorSide::Right => a_draw.left() - 2.0,
+                            _ => a_draw.right() + 2.0,
                         };
-                        let clamped = raw_pct.clamp(15, 70);
-                        if clamped != active_pct {
-                            interaction.width_changed = Some(clamped);
+                        let handle_rect = Rect::from_center_size(
+                            Pos2::new(divider_x, work_draw.center().y),
+                            Vec2::new(10.0, work_draw.height()),
+                        );
+                        let handle_resp = ui.interact(
+                            handle_rect,
+                            ui.id().with("anchor_split_handle"),
+                            Sense::drag(),
+                        );
+                        if can_resize && (handle_resp.hovered() || handle_resp.dragged()) {
+                            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                            painter.line_segment(
+                                [
+                                    Pos2::new(divider_x, work_draw.top() + 4.0),
+                                    Pos2::new(divider_x, work_draw.bottom() - 4.0),
+                                ],
+                                Stroke::new(2.5_f32, palette.accent_anchor),
+                            );
+                        }
+                        if can_resize && handle_resp.dragged() {
+                            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                                let rel = ((pointer.x - work_draw.left())
+                                    / work_draw.width().max(1.0))
+                                .clamp(0.0, 1.0);
+                                let raw_pct = match active_side {
+                                    AnchorSide::Left => (rel * 100.0).round() as u8,
+                                    AnchorSide::Right => ((1.0 - rel) * 100.0).round() as u8,
+                                    _ => active_pct,
+                                };
+                                let clamped = raw_pct.clamp(15, 70);
+                                if clamped != active_pct {
+                                    interaction.width_changed = Some(clamped);
+                                }
+                            }
+                        }
+                    }
+                    AnchorSide::Top | AnchorSide::Bottom => {
+                        let divider_y = match active_side {
+                            AnchorSide::Top => a_draw.bottom() + 2.0,
+                            AnchorSide::Bottom => a_draw.top() - 2.0,
+                            _ => a_draw.bottom() + 2.0,
+                        };
+                        let handle_rect = Rect::from_center_size(
+                            Pos2::new(work_draw.center().x, divider_y),
+                            Vec2::new(work_draw.width(), 10.0),
+                        );
+                        let handle_resp = ui.interact(
+                            handle_rect,
+                            ui.id().with("anchor_split_handle"),
+                            Sense::drag(),
+                        );
+                        if can_resize && (handle_resp.hovered() || handle_resp.dragged()) {
+                            ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                            painter.line_segment(
+                                [
+                                    Pos2::new(work_draw.left() + 4.0, divider_y),
+                                    Pos2::new(work_draw.right() - 4.0, divider_y),
+                                ],
+                                Stroke::new(2.5_f32, palette.accent_anchor),
+                            );
+                        }
+                        if can_resize && handle_resp.dragged() {
+                            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                                let rel = ((pointer.y - work_draw.top())
+                                    / work_draw.height().max(1.0))
+                                .clamp(0.0, 1.0);
+                                let raw_pct = match active_side {
+                                    AnchorSide::Top => (rel * 100.0).round() as u8,
+                                    AnchorSide::Bottom => ((1.0 - rel) * 100.0).round() as u8,
+                                    _ => active_pct,
+                                };
+                                let clamped = raw_pct.clamp(15, 70);
+                                if clamped != active_pct {
+                                    interaction.width_changed = Some(clamped);
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            let rem_targets: Vec<_> = preview_layout
-                .placements
-                .iter()
-                .filter(|p| !p.is_pinned)
-                .collect();
+            let rem_targets: Vec<_> = if active_pin_hwnd.is_some() || cfg.general.tile_without_pin {
+                preview_layout
+                    .placements
+                    .iter()
+                    .filter(|p| !p.is_pinned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             if rem_targets.is_empty() {
                 let r_draw = map_rect(preview_layout.remaining_rect);
@@ -357,10 +428,15 @@ pub fn render_monitor_preview(
                     palette.surface,
                     Stroke::new(1.0_f32, palette.border),
                 );
+                let empty_label = if active_pin_hwnd.is_none() && !cfg.general.tile_without_pin {
+                    t.preview_empty_need_pin
+                } else {
+                    t.preview_empty_no_remaining
+                };
                 painter.text(
                     r_draw.center(),
                     Align2::CENTER_CENTER,
-                    "No remaining windows on this monitor",
+                    empty_label,
                     FontId::proportional(11.5),
                     palette.ink_secondary,
                 );
@@ -372,7 +448,7 @@ pub fn render_monitor_preview(
                         .iter()
                         .find(|w| w.hwnd == target.hwnd)
                         .map(|w| w.title.clone())
-                        .unwrap_or_else(|| "Managed Window".to_string());
+                        .unwrap_or_else(|| t.preview_managed_window.to_string());
 
                     painter.rect(
                         r_draw,
@@ -410,22 +486,22 @@ pub fn render_monitor_preview(
                     ui.label(
                         egui::RichText::new(format!(
                             "{}   ·   {} {}%",
-                            pin.source.label(),
-                            pin.side.label(),
+                            pin_source_label(lang, &pin.source),
+                            side_label(lang, pin.side),
                             pin.size_percent
                         ))
                         .color(palette.accent_anchor)
                         .strong(),
                     );
-                    if ui.button("Switch side").clicked() {
+                    if ui.button(t.btn_switch_side).clicked() {
                         interaction.side_toggled = true;
                     }
-                    if ui.button("Unpin").clicked() {
+                    if ui.button(t.btn_unpin).clicked() {
                         interaction.unpin_requested = true;
                     }
                 } else {
                     ui.label(
-                        egui::RichText::new("Choose a window above to pin it.")
+                        egui::RichText::new(t.preview_choose_window_above)
                             .color(palette.ink_secondary),
                     );
                 }
@@ -433,7 +509,7 @@ pub fn render_monitor_preview(
                 if can_resize {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new("Drag the divider to resize.")
+                            egui::RichText::new(t.preview_drag_divider)
                                 .small()
                                 .color(palette.ink_secondary),
                         );

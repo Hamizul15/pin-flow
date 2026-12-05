@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use global_hotkey::GlobalHotKeyEvent;
-use pinflow::config::AppConfig;
+use pinflow::config::{AppConfig, ThemeMode};
 use pinflow::engine::LayoutCoordinator;
 use pinflow::icon::generate_rgba_icon;
+use pinflow::osd::OsdController;
 use pinflow::state::{EngineCommand, EngineSnapshot};
+use pinflow::tray::TrayController;
 use pinflow::ui::app::{PinFlowApp, UiSignal};
+use pinflow::ui::theme::resolved_theme_mode;
 use pinflow::win32::dwm::init_dpi_awareness;
 use pinflow::win32::hook::WinEventHookHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +57,7 @@ fn main() {
     let config = Arc::new(RwLock::new(cfg));
     let snapshot = Arc::new(RwLock::new(EngineSnapshot::default()));
     let egui_ctx_slot: Arc<OnceLock<egui::Context>> = Arc::new(OnceLock::new());
+    let tray_hwnd_slot: Arc<OnceLock<isize>> = Arc::new(OnceLock::new());
     let allow_close = Arc::new(AtomicBool::new(false));
 
     let (engine_tx, engine_rx) = mpsc::channel::<EngineCommand>();
@@ -87,17 +91,22 @@ fn main() {
         let config = Arc::clone(&config);
         let snapshot = Arc::clone(&snapshot);
         let slot = Arc::clone(&egui_ctx_slot);
+        let tray_slot = Arc::clone(&tray_hwnd_slot);
         let ui_tx = ui_tx.clone();
         thread::Builder::new()
             .name("pinflow-engine".to_string())
             .spawn(move || {
-                let mut coordinator = LayoutCoordinator::new(config, snapshot);
+                let osd = OsdController::start();
+                let mut coordinator =
+                    LayoutCoordinator::new(Arc::clone(&config), Arc::clone(&snapshot));
                 coordinator.refresh_snapshot_only();
+                TrayController::notify_slot(&tray_slot);
                 if let Some(ctx) = slot.get() {
                     ctx.request_repaint();
                 }
 
                 while let Ok(cmd) = engine_rx.recv() {
+                    let is_hotkey = matches!(&cmd, EngineCommand::HotkeyTriggered(_));
                     match cmd {
                         EngineCommand::Quit => break,
                         EngineCommand::ShowSettings => {
@@ -108,6 +117,29 @@ fn main() {
                         }
                         other => {
                             if coordinator.handle_command(other) {
+                                TrayController::notify_slot(&tray_slot);
+                                if is_hotkey {
+                                    let (show_osd, dark) = config
+                                        .read()
+                                        .map(|c| {
+                                            (
+                                                c.general.show_osd,
+                                                resolved_theme_mode(c.general.theme)
+                                                    == ThemeMode::Dark,
+                                            )
+                                        })
+                                        .unwrap_or((true, false));
+                                    if show_osd {
+                                        if let Ok(snap) = snapshot.read() {
+                                            let (msg, is_err) = if let Some(err) = &snap.last_error {
+                                                (err.clone(), true)
+                                            } else {
+                                                (snap.status_message.clone(), false)
+                                            };
+                                            osd.show(msg, is_err, dark);
+                                        }
+                                    }
+                                }
                                 let _ = ui_tx.send(UiSignal::SnapshotUpdated);
                                 if let Some(ctx) = slot.get() {
                                     ctx.request_repaint();
@@ -116,6 +148,7 @@ fn main() {
                         }
                     }
                 }
+                osd.stop();
             })
             .expect("spawn engine thread")
     };
@@ -150,6 +183,7 @@ fn main() {
             Ok(Box::new(PinFlowApp::new(
                 cc,
                 egui_ctx_slot,
+                tray_hwnd_slot,
                 config_path,
                 config,
                 snapshot,

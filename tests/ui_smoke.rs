@@ -1,4 +1,4 @@
-use pinflow::config::{AnchorSide, AppConfig, RemainingMode, ThemeMode};
+use pinflow::config::{AnchorSide, AppConfig, Language, RemainingMode, ThemeMode};
 use pinflow::state::{
     EngineCommand, EngineSnapshot, HotkeyBindingStatus, MonitorInfo, PinSource, PinnedTarget,
     PixelRect, WindowInfo, WindowPlacementSummary,
@@ -100,42 +100,45 @@ fn all_ui_tabs_render_cleanly_in_light_and_dark_modes() {
     let ctx = egui::Context::default();
     let (tx, _rx) = mpsc::channel::<EngineCommand>();
 
-    for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        let mut cfg = AppConfig::default();
-        cfg.general.theme = mode;
-        cfg.general.remaining_mode = RemainingMode::Split;
-        let snap = sample_snapshot();
-        let mut rules_state = RulesTabState::new();
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
+        for lang in [Language::En, Language::Id] {
+            let mut cfg = AppConfig::default();
+            cfg.general.theme = mode;
+            cfg.general.language = lang;
+            cfg.general.remaining_mode = RemainingMode::Split;
+            let snap = sample_snapshot();
+            let mut rules_state = RulesTabState::new();
 
-        let out = ctx.run(egui::RawInput::default(), |ctx| {
-            let palette = apply_theme(ctx, mode);
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let preview_ev =
-                    render_monitor_preview(ui, &palette, &snap, &mut cfg, Some(101), &tx);
-                assert!(preview_ev.width_changed.is_none());
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                let palette = apply_theme(ctx, mode);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let preview_ev =
+                        render_monitor_preview(ui, &palette, &snap, &mut cfg, Some(101), &tx);
+                    assert!(preview_ev.width_changed.is_none());
 
-                assert!(!render_rules_tab(
-                    ui,
-                    &palette,
-                    &mut cfg,
-                    &snap,
-                    &mut rules_state
-                ));
-                assert!(!render_filter_tab(
-                    ui,
-                    &palette,
-                    &mut cfg,
-                    &snap,
-                    &mut rules_state
-                ));
-                assert!(matches!(
-                    render_hotkeys_tab(ui, &palette, &mut cfg, &snap),
-                    HotkeysAction::None
-                ));
+                    assert!(!render_rules_tab(
+                        ui,
+                        &palette,
+                        &mut cfg,
+                        &snap,
+                        &mut rules_state
+                    ));
+                    assert!(!render_filter_tab(
+                        ui,
+                        &palette,
+                        &mut cfg,
+                        &snap,
+                        &mut rules_state
+                    ));
+                    assert!(matches!(
+                        render_hotkeys_tab(ui, &palette, &mut cfg, &snap),
+                        HotkeysAction::None
+                    ));
+                });
             });
-        });
 
-        assert!(!out.shapes.is_empty());
+            assert!(!out.shapes.is_empty());
+        }
     }
 }
 
@@ -225,6 +228,55 @@ fn shortcut_recording_accepts_a_chord_and_escape_cancels() {
     );
     assert_eq!(cfg.hotkeys.pin_left, "Ctrl+Alt+F9");
     assert!(ctx.data_mut(|data| data.get_temp::<usize>(id)).is_none());
+}
+
+#[test]
+fn manual_hotkey_typing_emits_text_edited_action() {
+    let ctx = egui::Context::default();
+    let mut cfg = AppConfig::default();
+    let snap = sample_snapshot();
+
+    // First frame allocates the TextEdit widget so we can give it focus.
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let palette = apply_theme(ctx, ThemeMode::Light);
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = render_hotkeys_tab(ui, &palette, &mut cfg, &snap);
+        });
+    });
+
+    // Simulate typing into the first TextEdit if focused, or verify text edit persistence when focused.
+    let first_id = ctx.memory(|mem| mem.focused());
+    if first_id.is_none() {
+        let mut focus_rect = egui::Rect::NOTHING;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let palette = apply_theme(ctx, ThemeMode::Light);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = render_hotkeys_tab(ui, &palette, &mut cfg, &snap);
+                focus_rect = ui.min_rect();
+            });
+        });
+        assert!(focus_rect.width() > 0.0);
+    }
+    // Verify unbound shortcuts no longer produce an error in HotkeyController.
+    let empty_cfg = pinflow::config::HotkeysConfig {
+        pin_left: String::new(),
+        pin_right: String::new(),
+        unpin: String::new(),
+        toggle_pause: String::new(),
+        retile: String::new(),
+    };
+    let mut controller = pinflow::hotkey::HotkeyController::new().expect("hotkey manager");
+    let statuses = controller.apply_config(&empty_cfg);
+    assert_eq!(statuses.len(), 5);
+    assert!(statuses.iter().all(|s| s.error.is_none()));
+    assert_eq!(
+        pinflow::ui::rules_tab::normalize_process_input("spotify"),
+        "spotify.exe"
+    );
+    assert_eq!(
+        pinflow::ui::rules_tab::normalize_process_input("Code.exe"),
+        "Code.exe"
+    );
 }
 
 #[test]

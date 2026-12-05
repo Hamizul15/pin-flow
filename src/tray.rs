@@ -1,4 +1,5 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
+use crate::i18n::tr;
 use crate::icon::generate_rgba_icon;
 use crate::state::{EngineCommand, EngineSnapshot, PinSource};
 use std::collections::HashMap;
@@ -21,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
     CW_USEDEFAULT, HICON, HMENU, ICONINFO, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
     MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
-    WS_OVERLAPPED,
+    WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
@@ -59,13 +60,13 @@ pub struct TrayController {
 
 impl TrayController {
     pub fn start(
+        hwnd_slot: Arc<OnceLock<isize>>,
         config: Arc<RwLock<AppConfig>>,
         snapshot: Arc<RwLock<EngineSnapshot>>,
         engine_tx: Sender<EngineCommand>,
         show_settings_cb: Arc<dyn Fn() + Send + Sync>,
         quit_cb: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        let hwnd_slot = Arc::new(OnceLock::new());
         let hwnd_slot_clone = Arc::clone(&hwnd_slot);
 
         let join = thread::Builder::new()
@@ -89,7 +90,15 @@ impl TrayController {
     }
 
     pub fn notify_update(&self) {
-        if let Some(&raw) = self.hwnd_slot.get() {
+        Self::notify_slot(&self.hwnd_slot);
+    }
+
+    pub fn hwnd_slot(&self) -> Arc<OnceLock<isize>> {
+        Arc::clone(&self.hwnd_slot)
+    }
+
+    pub fn notify_slot(hwnd_slot: &OnceLock<isize>) {
+        if let Some(&raw) = hwnd_slot.get() {
             if raw != 0 {
                 unsafe {
                     let _ =
@@ -251,7 +260,7 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_TRAYICON => {
             let event_code = (lparam.0 as u32) & 0xFFFF;
-            if event_code == WM_LBUTTONDBLCLK {
+            if event_code == WM_LBUTTONUP || event_code == WM_LBUTTONDBLCLK {
                 (state.show_settings_cb)();
             } else if event_code == WM_RBUTTONUP {
                 show_context_menu(hwnd, state);
@@ -275,48 +284,50 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
         Ok(s) => s.clone(),
         Err(_) => return,
     };
-    let (default_side, default_size) = state
+    let (default_side, default_size, lang) = state
         .config
         .read()
-        .map(|c| (c.general.anchor_side, c.general.anchor_size_percent))
-        .unwrap_or((crate::config::AnchorSide::Left, 30));
+        .map(|c| {
+            (
+                c.general.anchor_side,
+                c.general.anchor_size_percent,
+                c.general.language,
+            )
+        })
+        .unwrap_or((crate::config::AnchorSide::Left, 30, Language::En));
+    let t = tr(lang);
 
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
 
-    let status_text = format_status_label(&snap);
+    let status_text = format_status_label(&snap, lang);
     append_str(menu, MF_STRING | MF_GRAYED, 0, &status_text);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
 
     let pause_text = if snap.paused {
-        "Resume Auto-Layout"
+        t.tray_resume
     } else {
-        "Pause Auto-Layout"
+        t.tray_pause
     };
     append_str(menu, MF_STRING, CMD_PAUSE, pause_text);
-    append_str(menu, MF_STRING, CMD_RETILE, "Arrange windows");
+    append_str(menu, MF_STRING, CMD_RETILE, t.tray_arrange);
     if snap.can_restore {
-        append_str(menu, MF_STRING, CMD_RESTORE, "Restore previous layout");
+        append_str(menu, MF_STRING, CMD_RESTORE, t.tray_restore);
     }
     if snap.suppressed_windows > 0 {
-        append_str(
-            menu,
-            MF_STRING,
-            CMD_RESUME_RULES,
-            "Re-enable auto rules on selected display",
-        );
+        append_str(menu, MF_STRING, CMD_RESUME_RULES, t.tray_reenable_rules);
     }
 
     if snap.pinned.is_some() {
-        append_str(menu, MF_STRING, CMD_SWAP, "Swap Anchor Side");
-        append_str(menu, MF_STRING, CMD_UNPIN, "Unpin Current Anchor");
+        append_str(menu, MF_STRING, CMD_SWAP, t.tray_swap_side);
+        append_str(menu, MF_STRING, CMD_UNPIN, t.tray_unpin);
     }
 
     let mut window_map: HashMap<usize, isize> = HashMap::new();
     if let Ok(sub) = CreatePopupMenu() {
         if snap.open_windows.is_empty() {
-            append_str(sub, MF_STRING | MF_GRAYED, 0, "No eligible windows open");
+            append_str(sub, MF_STRING | MF_GRAYED, 0, t.tray_no_windows);
         } else {
             let pinned_hwnds: Vec<_> = snap.pins.iter().map(|p| p.hwnd).collect();
             for (i, win) in snap.open_windows.iter().take(15).enumerate() {
@@ -331,13 +342,13 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
                 append_str(sub, flags, cmd_id, &label);
             }
         }
-        let sub_title = to_wide("Pin Open Window");
+        let sub_title = to_wide(t.tray_pin_open_window);
         let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(sub_title.as_ptr()));
     }
 
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    append_str(menu, MF_STRING, CMD_SETTINGS, "Open Settings");
-    append_str(menu, MF_STRING, CMD_EXIT, "Exit PinFlow");
+    append_str(menu, MF_STRING, CMD_SETTINGS, t.tray_open_settings);
+    append_str(menu, MF_STRING, CMD_EXIT, t.tray_exit);
 
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
@@ -352,6 +363,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
         hwnd,
         None,
     );
+    let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
     let _ = DestroyMenu(menu);
 
     let cmd_id = chosen.0 as usize;
@@ -431,7 +443,12 @@ unsafe fn add_or_update_tray_icon(
         Ok(s) => s.clone(),
         Err(_) => return false,
     };
-    let tip = format_status_label(&snap);
+    let lang = state
+        .config
+        .read()
+        .map(|c| c.general.language)
+        .unwrap_or(Language::En);
+    let tip = format_status_label(&snap, lang);
     let must_add = force_add || !state.icon_added;
     if !must_add && snap.paused == state.last_paused && tip == state.last_tip {
         return true;
@@ -524,26 +541,26 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn format_status_label(snapshot: &EngineSnapshot) -> String {
+fn format_status_label(snapshot: &EngineSnapshot, lang: Language) -> String {
+    let t = tr(lang);
     if snapshot.paused {
-        "PinFlow: Paused".to_string()
+        t.tray_paused.to_string()
+    } else if snapshot.fullscreen_paused {
+        t.tray_paused_fullscreen.to_string()
     } else if let Some(win) = &snapshot.pinned_window {
         let side = snapshot
             .pinned
             .as_ref()
-            .map(|p| p.side.label())
-            .unwrap_or("Pinned");
+            .map(|p| p.side)
+            .unwrap_or(crate::config::AnchorSide::Left);
         let pct = snapshot
             .pinned
             .as_ref()
             .map(|p| p.size_percent)
             .unwrap_or(30);
-        format!(
-            "PinFlow: Active ({side} {pct}% - {})",
-            truncate_label(&win.process_name, 18)
-        )
+        t.tray_active_pinned(lang, side, pct, &truncate_label(&win.process_name, 18))
     } else {
-        "PinFlow: Active (No anchor pinned)".to_string()
+        t.tray_active_none.to_string()
     }
 }
 

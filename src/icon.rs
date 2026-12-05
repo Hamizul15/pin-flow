@@ -9,7 +9,7 @@ pub fn generate_rgba_icon(paused: bool) -> (Vec<u8>, u32, u32) {
     let anchor = if paused {
         [148u8, 163, 184, 255]
     } else {
-        [234u8, 88, 12, 255]
+        [56u8, 165, 245, 255]
     };
     let workspace = if paused {
         [100u8, 116, 139, 255]

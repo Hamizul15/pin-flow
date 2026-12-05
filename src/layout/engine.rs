@@ -36,25 +36,28 @@ pub fn compute_layout(
     let mut placements = Vec::new();
     let (anchor_rect, remaining_rect) = if let Some((pin_hwnd, side, size_percent)) = anchor {
         let pct = (size_percent.clamp(15, 70)) as i32;
-        let available_w = (inner.width() - gap).max(200);
-        let anchor_w = ((available_w * pct) / 100).max(160).min(available_w - 160);
-
         let (a_rect, r_rect) = match side {
-            AnchorSide::Left => (
-                PixelRect {
-                    left: inner.left,
-                    top: inner.top,
-                    right: inner.left + anchor_w,
-                    bottom: inner.bottom,
-                },
-                PixelRect {
-                    left: inner.left + anchor_w + gap,
-                    top: inner.top,
-                    right: inner.right,
-                    bottom: inner.bottom,
-                },
-            ),
+            AnchorSide::Left => {
+                let available_w = (inner.width() - gap).max(200);
+                let anchor_w = ((available_w * pct) / 100).max(160).min(available_w - 160);
+                (
+                    PixelRect {
+                        left: inner.left,
+                        top: inner.top,
+                        right: inner.left + anchor_w,
+                        bottom: inner.bottom,
+                    },
+                    PixelRect {
+                        left: inner.left + anchor_w + gap,
+                        top: inner.top,
+                        right: inner.right,
+                        bottom: inner.bottom,
+                    },
+                )
+            }
             AnchorSide::Right => {
+                let available_w = (inner.width() - gap).max(200);
+                let anchor_w = ((available_w * pct) / 100).max(160).min(available_w - 160);
                 let rem_w = available_w - anchor_w;
                 (
                     PixelRect {
@@ -68,6 +71,43 @@ pub fn compute_layout(
                         top: inner.top,
                         right: inner.left + rem_w,
                         bottom: inner.bottom,
+                    },
+                )
+            }
+            AnchorSide::Top => {
+                let available_h = (inner.height() - gap).max(200);
+                let anchor_h = ((available_h * pct) / 100).max(120).min(available_h - 120);
+                (
+                    PixelRect {
+                        left: inner.left,
+                        top: inner.top,
+                        right: inner.right,
+                        bottom: inner.top + anchor_h,
+                    },
+                    PixelRect {
+                        left: inner.left,
+                        top: inner.top + anchor_h + gap,
+                        right: inner.right,
+                        bottom: inner.bottom,
+                    },
+                )
+            }
+            AnchorSide::Bottom => {
+                let available_h = (inner.height() - gap).max(200);
+                let anchor_h = ((available_h * pct) / 100).max(120).min(available_h - 120);
+                let rem_h = available_h - anchor_h;
+                (
+                    PixelRect {
+                        left: inner.left,
+                        top: inner.top + rem_h + gap,
+                        right: inner.right,
+                        bottom: inner.bottom,
+                    },
+                    PixelRect {
+                        left: inner.left,
+                        top: inner.top,
+                        right: inner.right,
+                        bottom: inner.top + rem_h,
                     },
                 )
             }
@@ -121,7 +161,8 @@ pub fn compute_layout(
     }
 }
 
-/// Divides `area` into `count` slots: vertical stack for 1..=3 windows, 2-column grid for 4+.
+/// Divides `area` into `count` slots, preferring side-by-side columns in landscape areas
+/// and falling back to vertical stacking when the remaining area is narrower than it is tall.
 pub fn split_rect(area: PixelRect, count: usize, gap: i32) -> Vec<PixelRect> {
     if count == 0 {
         return Vec::new();
@@ -131,25 +172,43 @@ pub fn split_rect(area: PixelRect, count: usize, gap: i32) -> Vec<PixelRect> {
     }
 
     let gap = gap.max(0);
-    if count <= 3 {
-        let total_gaps = gap * (count as i32 - 1);
-        let row_h = ((area.height() - total_gaps).max(count as i32 * 80)) / count as i32;
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            let top = area.top + (i as i32) * (row_h + gap);
-            let bottom = if i + 1 == count {
-                area.bottom
-            } else {
-                top + row_h
-            };
-            out.push(PixelRect {
-                left: area.left,
-                top,
-                right: area.right,
-                bottom,
-            });
+    let is_landscape = area.width() >= area.height();
+
+    if count == 2 {
+        if is_landscape {
+            return split_columns(area, 2, gap);
         }
+        return split_rows(area, 2, gap);
+    }
+
+    if count == 3 {
+        if !is_landscape {
+            return split_rows(area, 3, gap);
+        }
+        if area.width() >= area.height() * 2 {
+            return split_columns(area, 3, gap);
+        }
+        let col_w = ((area.width() - gap).max(160)) / 2;
+        let left_pane = PixelRect {
+            left: area.left,
+            top: area.top,
+            right: area.left + col_w,
+            bottom: area.bottom,
+        };
+        let right_pane = PixelRect {
+            left: area.left + col_w + gap,
+            top: area.top,
+            right: area.right,
+            bottom: area.bottom,
+        };
+        let mut out = Vec::with_capacity(3);
+        out.push(left_pane);
+        out.extend(split_rows(right_pane, 2, gap));
         return out;
+    }
+
+    if !is_landscape && area.width() < 480 {
+        return split_rows(area, count, gap);
     }
 
     let cols = 2usize;
@@ -181,6 +240,48 @@ pub fn split_rect(area: PixelRect, count: usize, gap: i32) -> Vec<PixelRect> {
             left,
             top,
             right,
+            bottom,
+        });
+    }
+    out
+}
+
+fn split_columns(area: PixelRect, count: usize, gap: i32) -> Vec<PixelRect> {
+    let total_gaps = gap * (count as i32 - 1);
+    let col_w = ((area.width() - total_gaps).max(count as i32 * 80)) / count as i32;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let left = area.left + (i as i32) * (col_w + gap);
+        let right = if i + 1 == count {
+            area.right
+        } else {
+            left + col_w
+        };
+        out.push(PixelRect {
+            left,
+            top: area.top,
+            right,
+            bottom: area.bottom,
+        });
+    }
+    out
+}
+
+fn split_rows(area: PixelRect, count: usize, gap: i32) -> Vec<PixelRect> {
+    let total_gaps = gap * (count as i32 - 1);
+    let row_h = ((area.height() - total_gaps).max(count as i32 * 80)) / count as i32;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let top = area.top + (i as i32) * (row_h + gap);
+        let bottom = if i + 1 == count {
+            area.bottom
+        } else {
+            top + row_h
+        };
+        out.push(PixelRect {
+            left: area.left,
+            top,
+            right: area.right,
             bottom,
         });
     }
@@ -250,5 +351,62 @@ mod tests {
         let anchor = layout.anchor_rect.expect("anchor");
         assert!(layout.remaining_rect.right < anchor.left);
         assert_eq!(anchor.left - layout.remaining_rect.right, 8);
+    }
+
+    #[test]
+    fn split_two_windows_side_by_side_in_landscape_and_stacked_in_portrait() {
+        let landscape = PixelRect {
+            left: 580,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let cols = split_rect(landscape, 2, 8);
+        assert_eq!(cols.len(), 2);
+        assert_eq!(cols[0].top, 0);
+        assert_eq!(cols[0].bottom, 1032);
+        assert_eq!(cols[1].top, 0);
+        assert_eq!(cols[1].bottom, 1032);
+        assert!(cols[0].right < cols[1].left);
+
+        let portrait = PixelRect {
+            left: 0,
+            top: 0,
+            right: 600,
+            bottom: 1032,
+        };
+        let rows = split_rect(portrait, 2, 8);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].left, 0);
+        assert_eq!(rows[0].right, 600);
+        assert!(rows[0].bottom < rows[1].top);
+    }
+
+    #[test]
+    fn top_and_bottom_anchor_split_vertically() {
+        let top_layout = compute_layout(
+            MONITOR,
+            8,
+            Some((101, AnchorSide::Top, 30)),
+            RemainingMode::Focus,
+            &[201],
+            Some(201),
+        );
+        let anchor = top_layout.anchor_rect.expect("top anchor");
+        assert_eq!(anchor.left, 8);
+        assert_eq!(anchor.right, 1912);
+        assert_eq!(top_layout.remaining_rect.top - anchor.bottom, 8);
+
+        let bottom_layout = compute_layout(
+            MONITOR,
+            8,
+            Some((101, AnchorSide::Bottom, 30)),
+            RemainingMode::Focus,
+            &[201],
+            Some(201),
+        );
+        let b_anchor = bottom_layout.anchor_rect.expect("bottom anchor");
+        assert_eq!(b_anchor.bottom, 1024);
+        assert_eq!(b_anchor.top - bottom_layout.remaining_rect.bottom, 8);
     }
 }

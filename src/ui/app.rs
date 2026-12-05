@@ -1,5 +1,6 @@
-use crate::config::{AnchorSide, AppConfig, ThemeMode};
+use crate::config::{AnchorSide, AppConfig, Language, ManageMode, ThemeMode};
 use crate::hotkey::{command_for_hotkey_action, HotkeyController};
+use crate::i18n::{manage_mode_label, remaining_mode_label, side_label, theme_label, tr};
 use crate::state::{EngineCommand, EngineSnapshot, PinSource};
 use crate::tray::TrayController;
 use crate::ui::hotkeys_tab::{render_hotkeys_tab, HotkeysAction};
@@ -13,10 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
-    SW_RESTORE, SW_SHOW,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, PostMessageW,
+    SetForegroundWindow, ShowWindow, ShowWindowAsync, SW_RESTORE, SW_SHOW, WM_CLOSE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,7 @@ impl PinFlowApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         egui_ctx_slot: Arc<OnceLock<egui::Context>>,
+        tray_hwnd_slot: Arc<OnceLock<isize>>,
         config_path: PathBuf,
         config: Arc<RwLock<AppConfig>>,
         snapshot: Arc<RwLock<EngineSnapshot>>,
@@ -84,13 +86,33 @@ impl PinFlowApp {
         install_windows_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, theme);
 
+        let own_hwnd = find_own_window_hwnd();
+        let own_hwnd_slot = Arc::new(OnceLock::new());
+        if let Some(hwnd) = own_hwnd {
+            let _ = own_hwnd_slot.set(hwnd);
+        }
+
         let tray = {
             let show_tx = ui_tx.clone();
             let show_slot = Arc::clone(&egui_ctx_slot);
+            let show_hwnd = Arc::clone(&own_hwnd_slot);
             let show_cb = Arc::new(move || {
                 let _ = show_tx.send(UiSignal::ShowSettings);
+                if let Some(raw) = show_hwnd.get().copied().or_else(find_own_window_hwnd) {
+                    let _ = show_hwnd.set(raw);
+                    let hwnd = hwnd_from_isize(raw);
+                    unsafe {
+                        let _ = ShowWindowAsync(hwnd, SW_SHOW);
+                        if IsIconic(hwnd).as_bool() {
+                            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+                        }
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
                 if let Some(ctx) = show_slot.get() {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
                     ctx.request_repaint();
                 }
             });
@@ -98,17 +120,25 @@ impl PinFlowApp {
             let quit_tx = ui_tx;
             let quit_slot = Arc::clone(&egui_ctx_slot);
             let quit_allow = Arc::clone(&allow_close);
+            let quit_hwnd = Arc::clone(&own_hwnd_slot);
             let quit_cb = Arc::new(move || {
                 quit_allow.store(true, Ordering::SeqCst);
                 let _ = quit_tx.send(UiSignal::Quit);
+                if let Some(raw) = quit_hwnd.get().copied().or_else(find_own_window_hwnd) {
+                    let _ = quit_hwnd.set(raw);
+                    let hwnd = hwnd_from_isize(raw);
+                    unsafe {
+                        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
                 if let Some(ctx) = quit_slot.get() {
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     ctx.request_repaint();
                 }
             });
 
             Some(TrayController::start(
+                tray_hwnd_slot,
                 Arc::clone(&config),
                 Arc::clone(&snapshot),
                 engine_tx.clone(),
@@ -133,7 +163,6 @@ impl PinFlowApp {
 
         let _ = engine_tx.send(EngineCommand::HotkeyStatus(hotkey_statuses));
 
-        let own_hwnd = find_own_window_hwnd();
         let (help_open, enabled) = config
             .read()
             .map(|c| (!c.onboarding_complete, c.general.enabled))
@@ -186,7 +215,9 @@ impl PinFlowApp {
                     {
                         if let Some(hk) = &self.hotkeys {
                             if let Some(action) = hk.action_for_id(id) {
-                                let _ = self.engine_tx.send(command_for_hotkey_action(action));
+                                let _ = self.engine_tx.send(EngineCommand::HotkeyTriggered(
+                                    Box::new(command_for_hotkey_action(action)),
+                                ));
                             }
                         }
                     }
@@ -206,8 +237,14 @@ impl PinFlowApp {
         }
 
         if let Ok(snap) = self.snapshot.read() {
+            let lang = self
+                .config
+                .read()
+                .map(|c| c.general.language)
+                .unwrap_or(Language::En);
             let sig = format!(
-                "{}|{:?}|{}",
+                "{}|{}|{:?}|{}",
+                lang.code(),
                 snap.paused,
                 snap.pinned
                     .as_ref()
@@ -236,7 +273,9 @@ impl PinFlowApp {
             let hwnd = hwnd_from_isize(raw);
             unsafe {
                 let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = ShowWindow(hwnd, SW_RESTORE);
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
                 let _ = SetForegroundWindow(hwnd);
             }
         }
@@ -326,6 +365,8 @@ impl eframe::App for PinFlowApp {
                 .collect::<Vec<_>>(),
         );
         let palette = apply_theme(ctx, cfg.general.theme);
+        let lang = cfg.general.language;
+        let t = tr(lang);
         let mut config_modified = false;
 
         egui::SidePanel::left("pinflow_nav_rail")
@@ -349,28 +390,28 @@ impl eframe::App for PinFlowApp {
                         &palette,
                         &mut self.active_tab,
                         ActiveTab::Layout,
-                        "Window layout",
+                        t.nav_layout,
                     );
                     nav_rail_item(
                         ui,
                         &palette,
                         &mut self.active_tab,
                         ActiveTab::Rules,
-                        &format!("Auto rules ({})", cfg.rules.len()),
+                        &t.nav_rules(lang, cfg.rules.len()),
                     );
                     nav_rail_item(
                         ui,
                         &palette,
                         &mut self.active_tab,
                         ActiveTab::Hotkeys,
-                        "Shortcuts",
+                        t.nav_shortcuts,
                     );
                     nav_rail_item(
                         ui,
                         &palette,
                         &mut self.active_tab,
                         ActiveTab::Filter,
-                        "Window filter",
+                        t.nav_filter,
                     );
 
                     nav_rail_item(
@@ -378,32 +419,32 @@ impl eframe::App for PinFlowApp {
                         &palette,
                         &mut self.active_tab,
                         ActiveTab::General,
-                        "Settings & help",
+                        t.nav_settings,
                     );
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        ui.menu_button("More options", |ui| {
-                            if ui.button("Quick guide").clicked() {
+                        ui.menu_button(t.btn_more_options, |ui| {
+                            if ui.button(t.menu_quick_guide).clicked() {
                                 self.help_open = true;
                                 ui.close_menu();
                             }
                             if ui
                                 .add_enabled(
                                     snapshot.can_restore,
-                                    egui::Button::new("Restore previous layout"),
+                                    egui::Button::new(t.menu_restore_layout),
                                 )
                                 .clicked()
                             {
                                 let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
                                 ui.close_menu();
                             }
-                            if ui.button("Hide to tray").clicked() {
+                            if ui.button(t.menu_hide_to_tray).clicked() {
                                 ui.close_menu();
                                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
                             }
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.0],
-                                    egui::Button::new("Exit PinFlow"),
+                                    egui::Button::new(t.menu_exit_pinflow),
                                 )
                                 .clicked()
                             {
@@ -418,13 +459,14 @@ impl eframe::App for PinFlowApp {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.0],
-                                    egui::Button::new("Reload settings"),
+                                    egui::Button::new(t.menu_reload_settings),
                                 )
                                 .clicked()
                             {
                                 ui.close_menu();
                                 match AppConfig::load_or_create(&self.config_path) {
                                     Ok((reloaded, _)) => {
+                                        let reloaded_lang = reloaded.general.language;
                                         self.apply_hotkeys(&reloaded);
                                         let _ = self.engine_tx.send(EngineCommand::SelectMonitor(
                                             reloaded.preferred_display.clone().unwrap_or_default(),
@@ -434,7 +476,7 @@ impl eframe::App for PinFlowApp {
                                         }
                                         self.config_error = None;
                                         self.feedback_banner = Some((
-                                            "Configuration reloaded from disk.".to_string(),
+                                            tr(reloaded_lang).msg_config_reloaded.to_string(),
                                             false,
                                         ));
                                         let _ = self.engine_tx.send(EngineCommand::ConfigChanged);
@@ -445,12 +487,12 @@ impl eframe::App for PinFlowApp {
                                 }
                             }
                         });
-                        let theme_label = match cfg.general.theme {
-                            ThemeMode::Light => "Use dark theme",
-                            ThemeMode::Dark => "Use light theme",
+                        let theme_btn_label = match lang {
+                            Language::En => format!("Theme: {}", theme_label(lang, cfg.general.theme)),
+                            Language::Id => format!("Tema: {}", theme_label(lang, cfg.general.theme)),
                         };
                         if ui
-                            .add_sized([ui.available_width(), 28.0], egui::Button::new(theme_label))
+                            .add_sized([ui.available_width(), 28.0], egui::Button::new(theme_btn_label))
                             .clicked()
                         {
                             cfg.general.theme = cfg.general.theme.toggled();
@@ -461,16 +503,16 @@ impl eframe::App for PinFlowApp {
                         if ui
                             .add_sized(
                                 [ui.available_width(), 30.0],
-                                egui::Button::new("Arrange now"),
+                                egui::Button::new(t.btn_arrange_now),
                             )
                             .clicked()
                         {
                             let _ = self.engine_tx.send(EngineCommand::Retile);
                         }
                         let pause_label = if snapshot.paused {
-                            "Resume auto-layout"
+                            t.btn_resume
                         } else {
-                            "Pause auto-layout"
+                            t.btn_pause
                         };
                         if ui
                             .add_sized([ui.available_width(), 30.0], egui::Button::new(pause_label))
@@ -479,9 +521,11 @@ impl eframe::App for PinFlowApp {
                             let _ = self.engine_tx.send(EngineCommand::TogglePause);
                         }
                         let (status_text, status_color) = if snapshot.paused {
-                            ("Auto-layout paused", palette.status_paused)
+                            (t.status_paused, palette.status_paused)
+                        } else if snapshot.fullscreen_paused {
+                            (t.status_paused_fullscreen, palette.status_paused)
                         } else {
-                            ("Auto-layout on", palette.status_active)
+                            (t.status_active, palette.status_active)
                         };
                         egui::Frame::none()
                             .fill(palette.surface_recessed)
@@ -548,7 +592,7 @@ impl eframe::App for PinFlowApp {
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
-                                    egui::RichText::new(format!("Action needed: {err}"))
+                                    egui::RichText::new(format!("{} {err}", t.action_needed_prefix))
                                         .color(palette.error)
                                         .strong(),
                                 );
@@ -556,7 +600,7 @@ impl eframe::App for PinFlowApp {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if self.config_error.is_some()
-                                            && ui.small_button("Restore Default Config").clicked()
+                                            && ui.small_button(t.btn_restore_default_config).clicked()
                                         {
                                             let defaults = AppConfig::default();
                                             if let Ok(mut guard) = self.config.write() {
@@ -564,7 +608,47 @@ impl eframe::App for PinFlowApp {
                                             }
                                             self.save_config_now(true);
                                         }
-                                        if ui.small_button("Dismiss").clicked() {
+                                        if self.config_error.is_none() {
+                                            if let Some(proc_name) =
+                                                snapshot.last_error_process.as_ref()
+                                            {
+                                                let btn_label = match (lang, cfg.general.manage_mode) {
+                                                    (Language::En, ManageMode::AllExceptIgnored) => {
+                                                        format!("Ignore {proc_name}")
+                                                    }
+                                                    (Language::En, ManageMode::OnlyWhitelisted) => {
+                                                        format!("Remove {proc_name}")
+                                                    }
+                                                    (Language::Id, ManageMode::AllExceptIgnored) => {
+                                                        format!("Abaikan {proc_name}")
+                                                    }
+                                                    (Language::Id, ManageMode::OnlyWhitelisted) => {
+                                                        format!("Hapus {proc_name}")
+                                                    }
+                                                };
+                                                if ui.small_button(btn_label).clicked() {
+                                                    match cfg.general.manage_mode {
+                                                        ManageMode::AllExceptIgnored => {
+                                                            if !cfg.is_ignored(proc_name) {
+                                                                cfg.ignore
+                                                                    .processes
+                                                                    .push(proc_name.clone());
+                                                            }
+                                                        }
+                                                        ManageMode::OnlyWhitelisted => {
+                                                            cfg.whitelist.processes.retain(|p| {
+                                                                !p.eq_ignore_ascii_case(proc_name)
+                                                            });
+                                                        }
+                                                    }
+                                                    config_modified = true;
+                                                    let _ = self
+                                                        .engine_tx
+                                                        .send(EngineCommand::DismissError);
+                                                }
+                                            }
+                                        }
+                                        if ui.small_button(t.btn_dismiss).clicked() {
                                             self.config_error = None;
                                             let _ = self.engine_tx.send(EngineCommand::DismissError);
                                         }
@@ -597,7 +681,7 @@ impl eframe::App for PinFlowApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.small_button("Close").clicked() {
+                                        if ui.small_button(t.btn_close).clicked() {
                                             self.feedback_banner = None;
                                         }
                                     },
@@ -610,16 +694,13 @@ impl eframe::App for PinFlowApp {
                 egui::ScrollArea::vertical().id_salt(format!("{:?}",self.active_tab)).show(ui, |ui| match self.active_tab {
                     ActiveTab::Layout => {
                         ui.label(
-                            egui::RichText::new("Window layout")
+                            egui::RichText::new(t.layout_title)
                                 .size(28.0)
                                 .strong()
                                 .color(palette.ink_primary),
                         );
                         ui.label(
-                            egui::RichText::new(
-                                "Pin a window to one side of your screen. PinFlow arranges the rest.",
-                            )
-                            .color(palette.ink_secondary),
+                            egui::RichText::new(t.layout_subtitle).color(palette.ink_secondary),
                         );
                         ui.add_space(10.0);
 
@@ -633,13 +714,17 @@ impl eframe::App for PinFlowApp {
                                     ui.vertical_centered(|ui| {
                                         ui.spinner();
                                         ui.add_space(6.0);
-                                        ui.label("Scanning open windows and monitor work areas...");
+                                        ui.label(t.scanning_windows);
                                     });
                                 });
                         } else {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label("Display");
-                                let selected = snapshot.active_monitor.as_ref().map(|m| m.name.as_str()).unwrap_or("Detecting…");
+                                ui.label(t.label_display);
+                                let selected = snapshot
+                                    .active_monitor
+                                    .as_ref()
+                                    .map(|m| m.name.as_str())
+                                    .unwrap_or(t.label_detecting);
                                 egui::ComboBox::from_id_salt("display_picker").selected_text(selected).show_ui(ui, |ui| {
                                     for monitor in &snapshot.monitors {
                                         if ui.selectable_label(monitor.name == selected, format!("{} · {} × {}",monitor.name,monitor.bounds.width(),monitor.bounds.height())).clicked() {
@@ -650,14 +735,14 @@ impl eframe::App for PinFlowApp {
                                         }
                                     }
                                 });
-                                if ui.add_enabled(snapshot.can_restore, egui::Button::new("Restore previous layout")).clicked() {
+                                if ui.add_enabled(snapshot.can_restore, egui::Button::new(t.btn_restore_previous)).clicked() {
                                     let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
                                 }
                             });
                             if snapshot.suppressed_windows > 0 {
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.label(format!("Auto rules suspended for {} window(s) on this display.", snapshot.suppressed_windows));
-                                    if ui.button("Re-enable auto rules").clicked() { let _ = self.engine_tx.send(EngineCommand::ResumeRules); }
+                                    ui.label(t.suspended_rules_banner(lang, snapshot.suppressed_windows));
+                                    if ui.button(t.btn_reenable_rules).clicked() { let _ = self.engine_tx.send(EngineCommand::ResumeRules); }
                                 });
                             }
                             ui.add_space(10.0);
@@ -706,6 +791,13 @@ impl eframe::App for PinFlowApp {
                     ActiveTab::Hotkeys => {
                         match render_hotkeys_tab(ui, &palette, &mut cfg, &snapshot) {
                             HotkeysAction::None => {}
+                            HotkeysAction::TextEdited => {
+                                if let Ok(mut guard) = self.config.write() {
+                                    guard.hotkeys = cfg.hotkeys.clone();
+                                }
+                                self.pending_config_save = true;
+                                self.last_save_at = Instant::now();
+                            }
                             HotkeysAction::SuspendRecording => {
                                 if let Some(hk) = &mut self.hotkeys { hk.suspend(); }
                             }
@@ -716,23 +808,95 @@ impl eframe::App for PinFlowApp {
                         }
                     }
                     ActiveTab::General => {
-                        ui.heading(egui::RichText::new("Settings & help").size(28.0));
-                        ui.add_space(16.0);
-                        if ui.checkbox(&mut self.startup_enabled, "Start PinFlow with Windows").changed() {
+                        ui.heading(egui::RichText::new(t.settings_title).size(28.0));
+                        ui.add_space(14.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(t.settings_language).strong());
+                            if ui
+                                .radio_value(&mut cfg.general.language, Language::En, Language::En.label())
+                                .changed()
+                            {
+                                config_modified = true;
+                            }
+                            if ui
+                                .radio_value(&mut cfg.general.language, Language::Id, Language::Id.label())
+                                .changed()
+                            {
+                                config_modified = true;
+                            }
+                        });
+                        ui.label(
+                            egui::RichText::new(t.settings_language_desc)
+                                .small()
+                                .color(palette.ink_secondary),
+                        );
+                        ui.add_space(12.0);
+                        if ui.checkbox(&mut self.startup_enabled, t.settings_startup).changed() {
                             if let Err(err) = crate::lifecycle::set_start_with_windows(self.startup_enabled) {
                                 self.startup_enabled = !self.startup_enabled;
                                 self.feedback_banner = Some((err,true));
                             }
                         }
-                        ui.label("Startup opens PinFlow in the system tray.");
-                        ui.add_space(16.0);
-                        ui.label(egui::RichText::new("Using PinFlow").strong());
-                        render_guide(ui);
-                        ui.add_space(16.0);
-                        if ui.add_enabled(snapshot.can_restore, egui::Button::new("Restore previous layout")).clicked() {
-                            let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
+                        ui.label(t.settings_startup_desc);
+                        ui.add_space(10.0);
+                        if ui
+                            .checkbox(
+                                &mut cfg.general.pause_on_fullscreen,
+                                t.settings_pause_fullscreen,
+                            )
+                            .changed()
+                        {
+                            config_modified = true;
                         }
-                        ui.label("Restore pauses auto-layout and restores saved window positions and maximized states.");
+                        ui.label(
+                            egui::RichText::new(t.settings_pause_fullscreen_desc)
+                                .small()
+                                .color(palette.ink_secondary),
+                        );
+                        ui.add_space(8.0);
+                        if ui
+                            .checkbox(
+                                &mut cfg.general.tile_without_pin,
+                                t.settings_tile_without_pin,
+                            )
+                            .changed()
+                        {
+                            config_modified = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(t.settings_tile_without_pin_desc)
+                                .small()
+                                .color(palette.ink_secondary),
+                        );
+                        ui.add_space(8.0);
+                        if ui
+                            .checkbox(&mut cfg.general.show_osd, t.settings_show_osd)
+                            .changed()
+                        {
+                            config_modified = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(t.settings_show_osd_desc)
+                                .small()
+                                .color(palette.ink_secondary),
+                        );
+                        ui.add_space(16.0);
+                        ui.label(egui::RichText::new(t.settings_using_pinflow).strong());
+                        render_guide(ui, lang);
+                        ui.add_space(16.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add_enabled(snapshot.can_restore, egui::Button::new(t.btn_restore_previous)).clicked() {
+                                let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
+                            }
+                            if ui.button(t.btn_open_config_folder).clicked() {
+                                if let Some(dir) = self.config_path.parent() {
+                                    let _ = std::process::Command::new("explorer.exe")
+                                        .arg(dir)
+                                        .spawn();
+                                }
+                            }
+                        });
+                        ui.label(t.settings_restore_desc);
                     }
                     ActiveTab::Filter => {
                         if render_filter_tab(
@@ -750,14 +914,14 @@ impl eframe::App for PinFlowApp {
 
         if self.help_open {
             let mut close_guide = false;
-            egui::Window::new("Welcome to PinFlow")
+            egui::Window::new(t.welcome_title)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(430.0)
                 .show(ctx, |ui| {
-                    render_guide(ui);
+                    render_guide(ui, lang);
                     ui.add_space(12.0);
-                    if ui.button("Get started").clicked() {
+                    if ui.button(t.btn_get_started).clicked() {
                         close_guide = true;
                     }
                 });
@@ -826,6 +990,8 @@ impl PinFlowApp {
         cfg: &mut AppConfig,
         snapshot: &EngineSnapshot,
     ) {
+        let lang = cfg.general.language;
+        let t = tr(lang);
         let monitor = snapshot.active_monitor.as_ref().map(|m| m.handle);
         let windows: Vec<_> = snapshot
             .open_windows
@@ -840,9 +1006,9 @@ impl PinFlowApp {
             .inner_margin(14.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Pin a window").size(17.0).strong());
+                    ui.label(egui::RichText::new(t.card_pin_window).size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Refresh list").clicked() {
+                        if ui.button(t.btn_refresh_list).clicked() {
                             let _ = self.engine_tx.send(EngineCommand::RefreshSnapshot);
                         }
                     });
@@ -857,10 +1023,8 @@ impl PinFlowApp {
                         .inner_margin(10.0)
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new(
-                                    "No eligible windows are currently open. Open an application window and click Refresh.",
-                                )
-                                .color(palette.ink_secondary),
+                                egui::RichText::new(t.empty_eligible_windows)
+                                    .color(palette.ink_secondary),
                             );
                         });
                 } else {
@@ -876,7 +1040,7 @@ impl PinFlowApp {
                         .selected_window_hwnd
                         .and_then(|id| windows.iter().find(|w| w.hwnd == id))
                         .map(|w| format!("{} ({})", w.title, w.process_name))
-                        .unwrap_or_else(|| "Choose window".to_string());
+                        .unwrap_or_else(|| t.choose_window.to_string());
 
                     ui.horizontal(|ui| {
                         if let Some(win) = self.selected_window_hwnd.and_then(|id| windows.iter().find(|w| w.hwnd == id)) {
@@ -887,7 +1051,7 @@ impl PinFlowApp {
                             .truncate()
                             .selected_text(selected_label)
                             .show_ui(ui, |ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.window_search).hint_text("Search windows"));
+                                ui.add(egui::TextEdit::singleline(&mut self.window_search).hint_text(t.search_windows_hint));
                                 let search = self.window_search.to_lowercase();
                                 for win in windows.iter().filter(|w| format!("{} {}",w.title,w.process_name).to_lowercase().contains(&search)) {
                                     let label = format!("{} ({})", win.title, win.process_name);
@@ -903,13 +1067,13 @@ impl PinFlowApp {
                     });
                     ui.horizontal_wrapped(|ui| {
                         let pin_btn = egui::Button::new(
-                            egui::RichText::new("Pin window")
+                            egui::RichText::new(t.btn_pin_window)
                                 .color(palette.ink_button_on_accent),
                         )
                         .fill(palette.accent_anchor)
                         .rounding(Rounding::same(5.0));
 
-                        if ui.add_enabled(!snapshot.paused, pin_btn).on_disabled_hover_text("Resume auto-layout to pin a window.").clicked() {
+                        if ui.add_enabled(!snapshot.paused, pin_btn).on_disabled_hover_text(t.resume_to_pin_tip).clicked() {
                             if let Some(hwnd) = self.selected_window_hwnd {
                                 let _ = self.engine_tx.send(EngineCommand::PinWindow {
                                     hwnd,
@@ -921,7 +1085,7 @@ impl PinFlowApp {
                             }
                         }
 
-                        if ui.button("Create rule").clicked() {
+                        if ui.button(t.btn_create_rule).clicked() {
                             if let Some(win) = self.selected_window_hwnd.and_then(|id| {
                                 windows.iter().find(|w| w.hwnd == id)
                             }) {
@@ -929,9 +1093,11 @@ impl PinFlowApp {
                                 self.rules_state.new_name = win.process_name.trim_end_matches(".exe").to_string();
                                 self.rules_state.new_process = win.process_name.clone();
                                 self.rules_state.new_title = String::new();
+                                self.rules_state.source_title_hint = Some(win.title.clone());
                                 self.rules_state.new_side = cfg.general.anchor_side;
                                 self.rules_state.new_size_percent = cfg.general.anchor_size_percent;
                                 self.rules_state.editing_index = None;
+                                self.rules_state.confirm_delete_index = None;
                                 self.rules_state.new_enabled = true;
                                 self.active_tab = ActiveTab::Rules;
 
@@ -951,6 +1117,8 @@ impl PinFlowApp {
         snapshot: &EngineSnapshot,
     ) -> bool {
         let mut modified = false;
+        let lang = cfg.general.language;
+        let t = tr(lang);
 
         egui::Frame::none()
             .fill(palette.surface)
@@ -961,12 +1129,12 @@ impl PinFlowApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            egui::RichText::new("Pinned side and width")
+                            egui::RichText::new(t.card_pinned_side_size)
                                 .strong()
                                 .color(palette.ink_primary),
                         );
                         ui.label(
-                            egui::RichText::new("Choose how much space to reserve.")
+                            egui::RichText::new(t.desc_pinned_side_size)
                                 .small()
                                 .color(palette.ink_secondary),
                         );
@@ -981,13 +1149,41 @@ impl PinFlowApp {
                             modified = true;
                         }
                         if ui
-                            .radio_value(&mut cfg.general.anchor_side, AnchorSide::Right, "Right")
+                            .radio_value(
+                                &mut cfg.general.anchor_side,
+                                AnchorSide::Bottom,
+                                side_label(lang, AnchorSide::Bottom),
+                            )
                             .changed()
                         {
                             modified = true;
                         }
                         if ui
-                            .radio_value(&mut cfg.general.anchor_side, AnchorSide::Left, "Left")
+                            .radio_value(
+                                &mut cfg.general.anchor_side,
+                                AnchorSide::Top,
+                                side_label(lang, AnchorSide::Top),
+                            )
+                            .changed()
+                        {
+                            modified = true;
+                        }
+                        if ui
+                            .radio_value(
+                                &mut cfg.general.anchor_side,
+                                AnchorSide::Right,
+                                side_label(lang, AnchorSide::Right),
+                            )
+                            .changed()
+                        {
+                            modified = true;
+                        }
+                        if ui
+                            .radio_value(
+                                &mut cfg.general.anchor_side,
+                                AnchorSide::Left,
+                                side_label(lang, AnchorSide::Left),
+                            )
                             .changed()
                         {
                             modified = true;
@@ -1002,12 +1198,12 @@ impl PinFlowApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            egui::RichText::new("Window spacing")
+                            egui::RichText::new(t.card_window_spacing)
                                 .strong()
                                 .color(palette.ink_primary),
                         );
                         ui.label(
-                            egui::RichText::new("Leave a gap between arranged windows.")
+                            egui::RichText::new(t.desc_window_spacing)
                                 .small()
                                 .color(palette.ink_secondary),
                         );
@@ -1036,38 +1232,50 @@ impl PinFlowApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(if snapshot.paused {
-                            "Planned arrangement"
+                            t.card_planned_arrangement
                         } else {
-                            "Arranged windows"
+                            t.card_arranged_windows
                         })
                         .strong()
                         .color(palette.ink_primary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
+                        let summary = match lang {
+                            Language::En => format!(
                                 "Mode: {} | Filter: {}",
-                                cfg.general.remaining_mode.label(),
-                                cfg.general.manage_mode.label()
-                            ))
-                            .small()
-                            .color(palette.ink_secondary),
+                                remaining_mode_label(lang, cfg.general.remaining_mode),
+                                manage_mode_label(lang, cfg.general.manage_mode)
+                            ),
+                            Language::Id => format!(
+                                "Mode: {} | Filter: {}",
+                                remaining_mode_label(lang, cfg.general.remaining_mode),
+                                manage_mode_label(lang, cfg.general.manage_mode)
+                            ),
+                        };
+                        ui.label(
+                            egui::RichText::new(summary)
+                                .small()
+                                .color(palette.ink_secondary),
                         );
                     });
                 });
                 ui.add_space(6.0);
 
                 if snapshot.placements.is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            "No windows are currently assigned to layout slots on this monitor.",
-                        )
-                        .color(palette.ink_secondary),
-                    );
+                    let empty_msg = if snapshot.pinned.is_none() && !cfg.general.tile_without_pin {
+                        t.empty_slots_need_pin
+                    } else {
+                        t.empty_slots_none
+                    };
+                    ui.label(egui::RichText::new(empty_msg).color(palette.ink_secondary));
                 } else {
                     for item in &snapshot.placements {
                         ui.horizontal(|ui| {
-                            let role = if item.is_pinned { "PIN" } else { "TILE" };
+                            let role = if item.is_pinned {
+                                t.role_pin
+                            } else {
+                                t.role_tile
+                            };
                             let role_color = if item.is_pinned {
                                 palette.accent_anchor
                             } else {
@@ -1163,7 +1371,7 @@ fn nav_rail_item(
     });
     let icon = match target {
         ActiveTab::Layout => "\u{e7f4}",
-        ActiveTab::Rules => "\u{e713}",
+        ActiveTab::Rules => "\u{e8fd}",
         ActiveTab::Hotkeys => "\u{e765}",
         ActiveTab::Filter => "\u{e71c}",
         ActiveTab::General => "\u{e713}",
@@ -1233,9 +1441,16 @@ fn find_own_window_hwnd() -> Option<isize> {
         let search = &mut *(lparam.0 as *mut Search);
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == search.pid && IsWindowVisible(hwnd).as_bool() {
-            search.found = Some(hwnd.0 as isize);
-            return BOOL(0);
+        if pid == search.pid {
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, &mut buf);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title == "PinFlow: Settings & Live Layout" {
+                    search.found = Some(hwnd.0 as isize);
+                    return BOOL(0);
+                }
+            }
         }
         BOOL(1)
     }
@@ -1252,20 +1467,21 @@ fn find_own_window_hwnd() -> Option<isize> {
 
 impl PinFlowApp {
     fn apply_hotkeys(&mut self, cfg: &AppConfig) {
+        let t = tr(cfg.general.language);
         let Some(hk) = &mut self.hotkeys else {
-            self.feedback_banner = Some((
-                "Shortcut registration is unavailable. Restart PinFlow.".into(),
-                true,
-            ));
+            self.feedback_banner = Some((t.hotkeys_unavailable.into(), true));
             return;
         };
         let statuses = hk.apply_config(&cfg.hotkeys);
-        let failures = statuses.iter().filter(|s| !s.registered).count();
+        let failures = statuses.iter().filter(|s| s.error.is_some()).count();
         let _ = self.engine_tx.send(EngineCommand::HotkeyStatus(statuses));
         self.feedback_banner = Some(if failures == 0 {
-            ("All shortcuts registered.".into(), false)
+            (t.hotkeys_all_registered.into(), false)
         } else {
-            (format!("{failures} shortcut(s) could not be registered. Check the status beside each shortcut."),true)
+            (
+                t.shortcut_failures_banner(cfg.general.language, failures),
+                true,
+            )
         });
     }
 }
@@ -1280,11 +1496,12 @@ impl Drop for PinFlowApp {
     }
 }
 
-fn render_guide(ui: &mut egui::Ui) {
-    ui.label("Choose a display, select an open window, then click Pin window.");
-    ui.label("Focus gives the active app the remaining space. Split arranges all eligible apps in that space.");
-    ui.label("Create rule can pin an app automatically when its process and title match. Rules run from top to bottom on each display.");
-    ui.label("Unpin suspends auto rules for that window until it closes. Re-enable auto rules clears the suspension.");
-    ui.label("Restore previous layout returns moved windows to their saved positions and pauses auto-layout.");
-    ui.label("Closing this window keeps PinFlow in the system tray. Use More options > Exit PinFlow to quit.");
+fn render_guide(ui: &mut egui::Ui, lang: Language) {
+    let t = tr(lang);
+    ui.label(t.guide_1);
+    ui.label(t.guide_2);
+    ui.label(t.guide_3);
+    ui.label(t.guide_4);
+    ui.label(t.guide_5);
+    ui.label(t.guide_6);
 }

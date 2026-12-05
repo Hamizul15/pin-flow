@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $project = Split-Path -Parent $PSScriptRoot
 Push-Location $project
 try {

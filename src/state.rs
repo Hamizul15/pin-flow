@@ -82,6 +82,7 @@ pub struct HotkeyBindingStatus {
 #[derive(Debug, Clone)]
 pub struct EngineSnapshot {
     pub paused: bool,
+    pub fullscreen_paused: bool,
     pub loading: bool,
     pub pinned: Option<PinnedTarget>,
     pub pinned_window: Option<WindowInfo>,
@@ -92,6 +93,7 @@ pub struct EngineSnapshot {
     pub hotkey_status: Vec<HotkeyBindingStatus>,
     pub status_message: String,
     pub last_error: Option<String>,
+    pub last_error_process: Option<String>,
     pub pins: Vec<PinnedTarget>,
     pub suppressed_windows: usize,
     pub can_restore: bool,
@@ -101,6 +103,7 @@ impl Default for EngineSnapshot {
     fn default() -> Self {
         Self {
             paused: false,
+            fullscreen_paused: false,
             loading: true,
             pinned: None,
             pinned_window: None,
@@ -111,6 +114,7 @@ impl Default for EngineSnapshot {
             hotkey_status: Vec::new(),
             status_message: "Scanning open windows...".to_string(),
             last_error: None,
+            last_error_process: None,
             pins: Vec::new(),
             suppressed_windows: 0,
             can_restore: false,
@@ -157,6 +161,7 @@ pub enum EngineCommand {
     RefreshSnapshot,
     ConfigChanged,
     WinEvent(WinEventKind),
+    HotkeyTriggered(Box<EngineCommand>),
     ShowSettings,
     Quit,
 }
