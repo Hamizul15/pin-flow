@@ -36,6 +36,10 @@ pub fn render_settings_tab(
     ui.label(egui::RichText::new(t.settings_subtitle).color(palette.ink_secondary));
     ui.add_space(12.0);
 
+    collapsible_guide_card(ui, palette, t.settings_using_pinflow, lang);
+
+    ui.add_space(12.0);
+
     settings_card(ui, palette, t.settings_sec_appearance, |ui| {
         settings_row(
             ui,
@@ -247,13 +251,59 @@ pub fn render_settings_tab(
         );
     });
 
-    ui.add_space(12.0);
-
-    settings_card(ui, palette, t.settings_using_pinflow, |ui| {
-        render_guide(ui, palette, lang);
-    });
-
     outcome
+}
+
+fn collapsible_guide_card(
+    ui: &mut egui::Ui,
+    palette: &ThemePalette,
+    heading: &str,
+    lang: Language,
+) {
+    let guide_id = egui::Id::new("pinflow_guide_expanded");
+    let mut expanded = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<bool>(guide_id).unwrap_or(false));
+
+    egui::Frame::none()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0_f32, palette.border))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(16.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let header_w = ui.available_width();
+            let (header_rect, header_resp) =
+                ui.allocate_exact_size(Vec2::new(header_w, 22.0), Sense::click());
+            if header_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if header_resp.clicked() {
+                expanded = !expanded;
+            }
+            ui.painter().text(
+                egui::pos2(header_rect.left(), header_rect.center().y),
+                Align2::LEFT_CENTER,
+                heading,
+                FontId::proportional(15.5),
+                palette.ink_primary,
+            );
+            let chevron = if expanded { "\u{e70e}" } else { "\u{e70d}" };
+            ui.painter().text(
+                egui::pos2(header_rect.right() - 2.0, header_rect.center().y),
+                Align2::RIGHT_CENTER,
+                chevron,
+                FontId::proportional(12.0),
+                palette.ink_secondary,
+            );
+
+            if expanded {
+                ui.add_space(10.0);
+                render_guide(ui, palette, lang);
+            }
+        });
+
+    ui.ctx().data_mut(|d| d.insert_temp(guide_id, expanded));
 }
 
 fn settings_card(

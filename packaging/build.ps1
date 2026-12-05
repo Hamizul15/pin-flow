@@ -13,7 +13,6 @@ try {
     foreach ($name in @('install.ps1','uninstall.ps1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $payload $name) -Force
     }
-    Compress-Archive -LiteralPath (Join-Path $payload 'pinflow.exe'), (Join-Path $payload 'README.md') -DestinationPath (Join-Path $dist 'PinFlow-portable.zip') -Force
     $setup = Join-Path $dist 'PinFlow-Setup.exe'
     if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup }
     $sedPath = Join-Path $dist 'setup.sed'
@@ -60,5 +59,5 @@ SourceFiles0=$payload\
     $deadline = (Get-Date).AddSeconds(45)
     while (-not (Test-Path -LiteralPath $setup) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     if ($pack.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $setup)) { throw ("Windows setup packaging failed. Exit code " + $pack.ExitCode) }
-    Get-Item -LiteralPath $setup, (Join-Path $dist 'PinFlow-portable.zip') | Select-Object FullName,Length
+    Get-Item -LiteralPath $setup | Select-Object FullName,Length
 } finally { Pop-Location }

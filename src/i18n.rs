@@ -205,10 +205,10 @@ pub struct Strings {
 }
 
 pub static EN: Strings = Strings {
-    nav_layout: "Window layout",
+    nav_layout: "Window Layout",
     nav_shortcuts: "Shortcuts",
-    nav_filter: "Window filter",
-    nav_settings: "Settings & help",
+    nav_filter: "Window Filter",
+    nav_settings: "Settings",
 
     status_active: "Auto-layout on",
     status_paused: "Auto-layout paused",
@@ -233,7 +233,7 @@ pub static EN: Strings = Strings {
     btn_dismiss: "Dismiss",
     btn_close: "Close",
 
-    layout_title: "Window layout",
+    layout_title: "Window Layout",
     layout_subtitle: "Pin a window to one side of your screen. PinFlow arranges the rest.",
     scanning_windows: "Scanning open windows and monitor work areas...",
     label_display: "Display",
@@ -280,7 +280,7 @@ pub static EN: Strings = Strings {
     preview_choose_window_above: "Choose a window above to pin it.",
     preview_drag_divider: "Drag the divider to resize.",
 
-    rules_title: "Auto rules",
+    rules_title: "Auto Rules",
     rules_subtitle: "Automatically pin matching windows when they open or change title.",
     rules_configured: "Configured Rules",
     rules_empty: "No auto rules yet. Choose an open window below to create one.",
@@ -312,7 +312,7 @@ pub static EN: Strings = Strings {
     rules_err_process_required:
         "Process executable name is required (for example WhatsApp.exe).",
 
-    filter_title: "Window filter",
+    filter_title: "Window Filter",
     filter_subtitle: "Choose which applications are automatically tiled in the remaining workspace.",
     filter_mode_title: "Remaining-Space Management Mode",
     filter_mode_ignored: "Tile all open windows except Ignored list",
@@ -341,7 +341,7 @@ pub static EN: Strings = Strings {
     hotkeys_unavailable: "Shortcut registration is unavailable. Restart PinFlow.",
     hotkeys_all_registered: "All shortcuts registered.",
 
-    settings_title: "Settings & help",
+    settings_title: "Settings",
     settings_subtitle: "Personalize appearance, startup, automation behavior, and configuration.",
     settings_sec_appearance: "Appearance & language",
     settings_language: "Language",
@@ -419,10 +419,10 @@ pub static EN: Strings = Strings {
 };
 
 pub static ID: Strings = Strings {
-    nav_layout: "Tata letak jendela",
+    nav_layout: "Tata Letak Jendela",
     nav_shortcuts: "Pintasan",
-    nav_filter: "Filter jendela",
-    nav_settings: "Pengaturan & bantuan",
+    nav_filter: "Filter Jendela",
+    nav_settings: "Pengaturan",
 
     status_active: "Tata letak aktif",
     status_paused: "Tata letak dijeda",
@@ -447,7 +447,7 @@ pub static ID: Strings = Strings {
     btn_dismiss: "Tutup",
     btn_close: "Tutup",
 
-    layout_title: "Tata letak jendela",
+    layout_title: "Tata Letak Jendela",
     layout_subtitle: "Sematkan satu jendela ke sisi layar. PinFlow menata sisanya.",
     scanning_windows: "Memindai jendela terbuka dan area kerja monitor...",
     label_display: "Layar",
@@ -494,7 +494,7 @@ pub static ID: Strings = Strings {
     preview_choose_window_above: "Pilih jendela di atas untuk menyematkannya.",
     preview_drag_divider: "Seret pembatas untuk mengubah ukuran.",
 
-    rules_title: "Aturan otomatis",
+    rules_title: "Aturan Otomatis",
     rules_subtitle: "Sematkan jendela secara otomatis saat terbuka atau judulnya cocok.",
     rules_configured: "Daftar Aturan",
     rules_empty: "Belum ada aturan otomatis. Buat aturan baru di bawah atau dari tab Tata letak.",
@@ -525,7 +525,7 @@ pub static ID: Strings = Strings {
     btn_add_rule: "Tambah aturan",
     rules_err_process_required: "Nama file proses wajib diisi (misalnya WhatsApp.exe).",
 
-    filter_title: "Filter jendela",
+    filter_title: "Filter Jendela",
     filter_subtitle: "Pilih aplikasi mana yang ikut ditata otomatis di ruang sisa layar.",
     filter_mode_title: "Mode Penataan Ruang Sisa",
     filter_mode_ignored: "Tata semua jendela kecuali daftar Diabaikan",
@@ -554,7 +554,7 @@ pub static ID: Strings = Strings {
     hotkeys_unavailable: "Pendaftaran pintasan tidak tersedia. Mulai ulang PinFlow.",
     hotkeys_all_registered: "Semua pintasan berhasil didaftarkan.",
 
-    settings_title: "Pengaturan & bantuan",
+    settings_title: "Pengaturan",
     settings_subtitle: "Sesuaikan tampilan, startup, perilaku otomatis, dan konfigurasi.",
     settings_sec_appearance: "Tampilan & bahasa",
     settings_language: "Bahasa",
@@ -708,8 +708,8 @@ pub fn hotkey_action_label(lang: Language, action: HotkeyAction) -> &'static str
 impl Strings {
     pub fn nav_rules(&self, lang: Language, count: usize) -> String {
         match lang {
-            Language::En => format!("Auto rules ({count})"),
-            Language::Id => format!("Aturan otomatis ({count})"),
+            Language::En => format!("Auto Rules ({count})"),
+            Language::Id => format!("Aturan Otomatis ({count})"),
         }
     }
 
