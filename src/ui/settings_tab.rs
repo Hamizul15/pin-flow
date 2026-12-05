@@ -11,6 +11,8 @@ pub struct SettingsTabOutcome {
     pub startup_toggled: Option<bool>,
     pub restore_layout: bool,
     pub open_config_folder: bool,
+    pub reload_settings: bool,
+    pub exit_app: bool,
 }
 
 pub fn render_settings_tab(
@@ -219,6 +221,30 @@ pub fn render_settings_tab(
                 }
             },
         );
+
+        row_divider(ui);
+
+        settings_row(
+            ui,
+            palette,
+            t.settings_app_actions,
+            t.settings_app_actions_desc,
+            false,
+            260.0,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let exit_btn = egui::Button::new(
+                        egui::RichText::new(t.menu_exit_pinflow).color(palette.error),
+                    );
+                    if ui.add(exit_btn).clicked() {
+                        outcome.exit_app = true;
+                    }
+                    if ui.button(t.menu_reload_settings).clicked() {
+                        outcome.reload_settings = true;
+                    }
+                });
+            },
+        );
     });
 
     ui.add_space(12.0);
@@ -342,7 +368,7 @@ fn toggle_switch_with_label(
     changed
 }
 
-fn toggle_switch(ui: &mut egui::Ui, palette: &ThemePalette, on: &mut bool) -> egui::Response {
+pub fn toggle_switch(ui: &mut egui::Ui, palette: &ThemePalette, on: &mut bool) -> egui::Response {
     let desired_size = Vec2::new(40.0, 20.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired_size, Sense::click());
     if resp.clicked() {

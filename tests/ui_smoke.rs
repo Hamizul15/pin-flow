@@ -3,6 +3,7 @@ use pinflow::state::{
     EngineCommand, EngineSnapshot, HotkeyBindingStatus, MonitorInfo, PinSource, PinnedTarget,
     PixelRect, WindowInfo, WindowPlacementSummary,
 };
+use pinflow::ui::app::render_top_header_bar;
 use pinflow::ui::hotkeys_tab::{render_hotkeys_tab, HotkeysAction};
 use pinflow::ui::preview::render_monitor_preview;
 use pinflow::ui::rules_tab::{render_filter_tab, render_rules_tab, RulesTabState};
@@ -353,4 +354,71 @@ fn settings_tab_fits_narrow_viewport() {
             });
         },
     );
+}
+
+#[test]
+fn sidebar_and_top_header_render_without_gap_or_overflow() {
+    for (viewport_w, panel_w) in [(940.0_f32, 192.0_f32), (720.0_f32, 158.0_f32)] {
+        for lang in [Language::En, Language::Id] {
+            let ctx = egui::Context::default();
+            let mut cfg = AppConfig::default();
+            cfg.general.language = lang;
+            let snap = sample_snapshot();
+
+            for _ in 0..2 {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(viewport_w, 680.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let palette = apply_theme(ctx, ThemeMode::Light);
+                        let side_resp = egui::SidePanel::left("pinflow_nav_rail")
+                            .resizable(false)
+                            .exact_width(panel_w)
+                            .frame(egui::Frame::none().fill(palette.canvas).inner_margin(12.0))
+                            .show(ctx, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.label("PinFlow");
+                                });
+                            });
+                        let top_resp = egui::TopBottomPanel::top("pinflow_topbar")
+                            .frame(
+                                egui::Frame::none()
+                                    .fill(palette.surface)
+                                    .inner_margin(egui::Margin::symmetric(20.0, 9.0)),
+                            )
+                            .show(ctx, |ui| {
+                                let out = render_top_header_bar(ui, &palette, &cfg, &snap);
+                                assert!(!out.toggle_pause && !out.retile);
+                            });
+                        let central_resp = egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.label("Main");
+                        });
+                        assert!(
+                            side_resp.response.rect.width() <= panel_w + 0.5,
+                            "sidebar overflowed: got {} > {} (lang={:?})",
+                            side_resp.response.rect.width(),
+                            panel_w,
+                            lang
+                        );
+                        assert!(
+                            (top_resp.response.rect.left() - side_resp.response.rect.right()).abs()
+                                <= 1.0,
+                            "gap between sidebar and top header bar"
+                        );
+                        assert!(
+                            (central_resp.response.rect.left() - side_resp.response.rect.right())
+                                .abs()
+                                <= 1.0,
+                            "gap between sidebar and central panel"
+                        );
+                    },
+                );
+            }
+        }
+    }
 }

@@ -1,12 +1,12 @@
 use crate::config::{AnchorSide, AppConfig, Language, ManageMode, ThemeMode};
 use crate::hotkey::{command_for_hotkey_action, HotkeyController};
-use crate::i18n::{manage_mode_label, remaining_mode_label, side_label, theme_label, tr};
+use crate::i18n::{manage_mode_label, remaining_mode_label, side_label, tr};
 use crate::state::{EngineCommand, EngineSnapshot, PinSource};
 use crate::tray::TrayController;
 use crate::ui::hotkeys_tab::{render_hotkeys_tab, HotkeysAction};
 use crate::ui::preview::render_monitor_preview;
 use crate::ui::rules_tab::{render_filter_tab, render_rules_tab, RulesTabState};
-use crate::ui::settings_tab::{render_guide, render_settings_tab};
+use crate::ui::settings_tab::{render_guide, render_settings_tab, toggle_switch};
 use crate::ui::theme::{apply_theme, install_windows_fonts, ThemePalette};
 use crate::win32::dwm::hwnd_from_isize;
 use egui::{Rounding, Stroke, Vec2, ViewportCommand};
@@ -370,7 +370,7 @@ impl eframe::App for PinFlowApp {
         let t = tr(lang);
         let mut config_modified = false;
 
-        egui::SidePanel::left("pinflow_nav_rail")
+        let side_resp = egui::SidePanel::left("pinflow_nav_rail")
             .resizable(false)
             .exact_width(if ctx.screen_rect().width() < 800.0 {
                 158.0
@@ -415,148 +415,52 @@ impl eframe::App for PinFlowApp {
                         t.nav_filter,
                     );
 
-                    nav_rail_item(
-                        ui,
-                        &palette,
-                        &mut self.active_tab,
-                        ActiveTab::General,
-                        t.nav_settings,
-                    );
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        ui.menu_button(t.btn_more_options, |ui| {
-                            if ui.button(t.menu_quick_guide).clicked() {
-                                self.help_open = true;
-                                ui.close_menu();
-                            }
-                            if ui
-                                .add_enabled(
-                                    snapshot.can_restore,
-                                    egui::Button::new(t.menu_restore_layout),
-                                )
-                                .clicked()
-                            {
-                                let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
-                                ui.close_menu();
-                            }
-                            if ui.button(t.menu_hide_to_tray).clicked() {
-                                ui.close_menu();
-                                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-                            }
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 28.0],
-                                    egui::Button::new(t.menu_exit_pinflow),
-                                )
-                                .clicked()
-                            {
-                                self.allow_close.store(true, Ordering::SeqCst);
-                                let _ = self.engine_tx.send(EngineCommand::Quit);
-                                if let Some(tray) = self.tray.take() {
-                                    tray.stop();
-                                }
-                                ctx.send_viewport_cmd(ViewportCommand::Close);
-                            }
-
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 28.0],
-                                    egui::Button::new(t.menu_reload_settings),
-                                )
-                                .clicked()
-                            {
-                                ui.close_menu();
-                                match AppConfig::load_or_create(&self.config_path) {
-                                    Ok((reloaded, _)) => {
-                                        let reloaded_lang = reloaded.general.language;
-                                        self.apply_hotkeys(&reloaded);
-                                        let _ = self.engine_tx.send(EngineCommand::SelectMonitor(
-                                            reloaded.preferred_display.clone().unwrap_or_default(),
-                                        ));
-                                        if let Ok(mut guard) = self.config.write() {
-                                            *guard = reloaded;
-                                        }
-                                        self.config_error = None;
-                                        self.feedback_banner = Some((
-                                            tr(reloaded_lang).msg_config_reloaded.to_string(),
-                                            false,
-                                        ));
-                                        let _ = self.engine_tx.send(EngineCommand::ConfigChanged);
-                                    }
-                                    Err(err) => {
-                                        self.config_error = Some(err);
-                                    }
-                                }
-                            }
-                        });
-                        let theme_btn_label = match lang {
-                            Language::En => format!("Theme: {}", theme_label(lang, cfg.general.theme)),
-                            Language::Id => format!("Tema: {}", theme_label(lang, cfg.general.theme)),
-                        };
-                        if ui
-                            .add_sized([ui.available_width(), 28.0], egui::Button::new(theme_btn_label))
-                            .clicked()
-                        {
-                            cfg.general.theme = cfg.general.theme.toggled();
-                            config_modified = true;
-                        }
-
+                        nav_rail_item(
+                            ui,
+                            &palette,
+                            &mut self.active_tab,
+                            ActiveTab::General,
+                            t.nav_settings,
+                        );
                         ui.add_space(4.0);
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 30.0],
-                                egui::Button::new(t.btn_arrange_now),
-                            )
-                            .clicked()
-                        {
-                            let _ = self.engine_tx.send(EngineCommand::Retile);
-                        }
-                        let pause_label = if snapshot.paused {
-                            t.btn_resume
-                        } else {
-                            t.btn_pause
-                        };
-                        if ui
-                            .add_sized([ui.available_width(), 30.0], egui::Button::new(pause_label))
-                            .clicked()
-                        {
-                            let _ = self.engine_tx.send(EngineCommand::TogglePause);
-                        }
-                        let (status_text, status_color) = if snapshot.paused {
-                            (t.status_paused, palette.status_paused)
-                        } else if snapshot.fullscreen_paused {
-                            (t.status_paused_fullscreen, palette.status_paused)
-                        } else {
-                            (t.status_active, palette.status_active)
-                        };
-                        egui::Frame::none()
-                            .fill(palette.surface_recessed)
-                            .stroke(Stroke::new(1.0_f32, palette.border))
-                            .rounding(Rounding::same(6.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 7.0))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    let (dot_rect, _) = ui.allocate_exact_size(
-                                        Vec2::splat(8.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().circle_filled(
-                                        dot_rect.center(),
-                                        4.0,
-                                        status_color,
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(status_text)
-                                            .small()
-                                            .strong()
-                                            .color(palette.ink_primary),
-                                    );
-                                });
-                            });
                         ui.separator();
                     });
                 });
             });
+        // Crisp 1px vertical hairline separating navigation rail from main content.
+        let sr = side_resp.response.rect;
+        ctx.layer_painter(side_resp.response.layer_id).line_segment(
+            [
+                egui::pos2(sr.right() - 0.5, sr.top()),
+                egui::pos2(sr.right() - 0.5, sr.bottom()),
+            ],
+            Stroke::new(1.0_f32, palette.border),
+        );
+
+        let topbar_resp = egui::TopBottomPanel::top("pinflow_topbar")
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.surface)
+                    .inner_margin(egui::Margin::symmetric(20.0, 9.0)),
+            )
+            .show(ctx, |ui| {
+                let top_out = render_top_header_bar(ui, &palette, &cfg, &snapshot);
+                if top_out.toggle_pause {
+                    let _ = self.engine_tx.send(EngineCommand::TogglePause);
+                }
+                if top_out.retile {
+                    let _ = self.engine_tx.send(EngineCommand::Retile);
+                }
+            });
+        let tr_rect = topbar_resp.response.rect;
+        ctx.layer_painter(topbar_resp.response.layer_id).line_segment(
+            [
+                egui::pos2(tr_rect.left(), tr_rect.bottom() - 0.5),
+                egui::pos2(tr_rect.right(), tr_rect.bottom() - 0.5),
+            ],
+            Stroke::new(1.0_f32, palette.border),
+        );
 
         egui::TopBottomPanel::bottom("pinflow_footer")
             .frame(
@@ -835,6 +739,37 @@ impl eframe::App for PinFlowApp {
                                     .arg(dir)
                                     .spawn();
                             }
+                        }
+                        if outcome.reload_settings {
+                            match AppConfig::load_or_create(&self.config_path) {
+                                Ok((reloaded, _)) => {
+                                    let reloaded_lang = reloaded.general.language;
+                                    self.apply_hotkeys(&reloaded);
+                                    let _ = self.engine_tx.send(EngineCommand::SelectMonitor(
+                                        reloaded.preferred_display.clone().unwrap_or_default(),
+                                    ));
+                                    if let Ok(mut guard) = self.config.write() {
+                                        *guard = reloaded;
+                                    }
+                                    self.config_error = None;
+                                    self.feedback_banner = Some((
+                                        tr(reloaded_lang).msg_config_reloaded.to_string(),
+                                        false,
+                                    ));
+                                    let _ = self.engine_tx.send(EngineCommand::ConfigChanged);
+                                }
+                                Err(err) => {
+                                    self.config_error = Some(err);
+                                }
+                            }
+                        }
+                        if outcome.exit_app {
+                            self.allow_close.store(true, Ordering::SeqCst);
+                            let _ = self.engine_tx.send(EngineCommand::Quit);
+                            if let Some(tray) = self.tray.take() {
+                                tray.stop();
+                            }
+                            ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
                     }
                     ActiveTab::Filter => {
@@ -1433,4 +1368,74 @@ impl Drop for PinFlowApp {
             }
         }
     }
+}
+
+#[derive(Default)]
+pub struct TopBarOutcome {
+    pub toggle_pause: bool,
+    pub retile: bool,
+}
+
+pub fn render_top_header_bar(
+    ui: &mut egui::Ui,
+    palette: &ThemePalette,
+    cfg: &AppConfig,
+    snapshot: &EngineSnapshot,
+) -> TopBarOutcome {
+    let mut out = TopBarOutcome::default();
+    let t = tr(cfg.general.language);
+
+    let (status_text, status_color) = if snapshot.paused {
+        (t.status_paused, palette.status_paused)
+    } else if snapshot.fullscreen_paused {
+        (t.status_paused_fullscreen, palette.status_paused)
+    } else {
+        (t.status_active, palette.status_active)
+    };
+
+    ui.horizontal(|ui| {
+        let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(dot_rect.center(), 4.0, status_color);
+        ui.label(
+            egui::RichText::new(status_text)
+                .size(13.5)
+                .strong()
+                .color(palette.ink_primary),
+        );
+        ui.add_space(6.0);
+        let mut auto_on = !snapshot.paused;
+        let toggle_tip = if snapshot.paused {
+            t.btn_resume
+        } else {
+            t.btn_pause
+        };
+        if toggle_switch(ui, palette, &mut auto_on)
+            .on_hover_text(toggle_tip)
+            .changed()
+        {
+            out.toggle_pause = true;
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().button_padding = Vec2::new(10.0, 5.0);
+            let arrange_btn = egui::Button::new(
+                egui::RichText::new(format!("\u{e8a9}  {}", t.btn_arrange_now))
+                    .size(13.0)
+                    .strong()
+                    .color(palette.accent_anchor),
+            )
+            .fill(palette.accent_anchor_soft)
+            .stroke(Stroke::new(
+                1.0_f32,
+                palette.accent_anchor.gamma_multiply(0.35),
+            ))
+            .rounding(Rounding::same(6.0));
+            if ui.add(arrange_btn).clicked() {
+                out.retile = true;
+            }
+        });
+    });
+
+    out
 }
