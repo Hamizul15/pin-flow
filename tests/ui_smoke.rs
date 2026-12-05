@@ -6,7 +6,9 @@ use pinflow::state::{
 use pinflow::ui::hotkeys_tab::{render_hotkeys_tab, HotkeysAction};
 use pinflow::ui::preview::render_monitor_preview;
 use pinflow::ui::rules_tab::{render_filter_tab, render_rules_tab, RulesTabState};
+use pinflow::ui::settings_tab::render_settings_tab;
 use pinflow::ui::theme::apply_theme;
+use std::path::Path;
 use std::sync::mpsc;
 
 fn sample_snapshot() -> EngineSnapshot {
@@ -134,6 +136,15 @@ fn all_ui_tabs_render_cleanly_in_light_and_dark_modes() {
                         render_hotkeys_tab(ui, &palette, &mut cfg, &snap),
                         HotkeysAction::None
                     ));
+                    let settings_out = render_settings_tab(
+                        ui,
+                        &palette,
+                        &mut cfg,
+                        &snap,
+                        true,
+                        Path::new(r"C:\Users\demo\AppData\Roaming\pinflow\config.toml"),
+                    );
+                    assert!(!settings_out.config_modified);
                 });
             });
 
@@ -164,6 +175,14 @@ fn empty_and_error_states_render_without_panic() {
             let _ = render_rules_tab(ui, &palette, &mut cfg, &snap, &mut rules_state);
             let _ = render_filter_tab(ui, &palette, &mut cfg, &snap, &mut rules_state);
             let _ = render_hotkeys_tab(ui, &palette, &mut cfg, &snap);
+            let _ = render_settings_tab(
+                ui,
+                &palette,
+                &mut cfg,
+                &snap,
+                false,
+                Path::new(r"C:\Users\demo\AppData\Roaming\pinflow\config.toml"),
+            );
         });
     });
 
@@ -300,6 +319,36 @@ fn shortcut_errors_wrap_in_a_narrow_window() {
             let palette = apply_theme(ctx, ThemeMode::Light);
             egui::CentralPanel::default().show(ctx, |ui| {
                 render_hotkeys_tab(ui, &palette, &mut cfg, &snap);
+                assert!(ui.min_rect().right() <= 460.0);
+            });
+        },
+    );
+}
+
+#[test]
+fn settings_tab_fits_narrow_viewport() {
+    let ctx = egui::Context::default();
+    let mut cfg = AppConfig::default();
+    let snap = sample_snapshot();
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(460.0, 900.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            let palette = apply_theme(ctx, ThemeMode::Light);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = render_settings_tab(
+                    ui,
+                    &palette,
+                    &mut cfg,
+                    &snap,
+                    true,
+                    Path::new(r"C:\Users\demo\AppData\Roaming\pinflow\config.toml"),
+                );
                 assert!(ui.min_rect().right() <= 460.0);
             });
         },

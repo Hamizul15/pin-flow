@@ -6,6 +6,7 @@ use crate::tray::TrayController;
 use crate::ui::hotkeys_tab::{render_hotkeys_tab, HotkeysAction};
 use crate::ui::preview::render_monitor_preview;
 use crate::ui::rules_tab::{render_filter_tab, render_rules_tab, RulesTabState};
+use crate::ui::settings_tab::{render_guide, render_settings_tab};
 use crate::ui::theme::{apply_theme, install_windows_fonts, ThemePalette};
 use crate::win32::dwm::hwnd_from_isize;
 use egui::{Rounding, Stroke, Vec2, ViewportCommand};
@@ -808,95 +809,33 @@ impl eframe::App for PinFlowApp {
                         }
                     }
                     ActiveTab::General => {
-                        ui.heading(egui::RichText::new(t.settings_title).size(28.0));
-                        ui.add_space(14.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(t.settings_language).strong());
-                            if ui
-                                .radio_value(&mut cfg.general.language, Language::En, Language::En.label())
-                                .changed()
-                            {
-                                config_modified = true;
-                            }
-                            if ui
-                                .radio_value(&mut cfg.general.language, Language::Id, Language::Id.label())
-                                .changed()
-                            {
-                                config_modified = true;
-                            }
-                        });
-                        ui.label(
-                            egui::RichText::new(t.settings_language_desc)
-                                .small()
-                                .color(palette.ink_secondary),
+                        let outcome = render_settings_tab(
+                            ui,
+                            &palette,
+                            &mut cfg,
+                            &snapshot,
+                            self.startup_enabled,
+                            &self.config_path,
                         );
-                        ui.add_space(12.0);
-                        if ui.checkbox(&mut self.startup_enabled, t.settings_startup).changed() {
-                            if let Err(err) = crate::lifecycle::set_start_with_windows(self.startup_enabled) {
-                                self.startup_enabled = !self.startup_enabled;
-                                self.feedback_banner = Some((err,true));
-                            }
-                        }
-                        ui.label(t.settings_startup_desc);
-                        ui.add_space(10.0);
-                        if ui
-                            .checkbox(
-                                &mut cfg.general.pause_on_fullscreen,
-                                t.settings_pause_fullscreen,
-                            )
-                            .changed()
-                        {
+                        if outcome.config_modified {
                             config_modified = true;
                         }
-                        ui.label(
-                            egui::RichText::new(t.settings_pause_fullscreen_desc)
-                                .small()
-                                .color(palette.ink_secondary),
-                        );
-                        ui.add_space(8.0);
-                        if ui
-                            .checkbox(
-                                &mut cfg.general.tile_without_pin,
-                                t.settings_tile_without_pin,
-                            )
-                            .changed()
-                        {
-                            config_modified = true;
-                        }
-                        ui.label(
-                            egui::RichText::new(t.settings_tile_without_pin_desc)
-                                .small()
-                                .color(palette.ink_secondary),
-                        );
-                        ui.add_space(8.0);
-                        if ui
-                            .checkbox(&mut cfg.general.show_osd, t.settings_show_osd)
-                            .changed()
-                        {
-                            config_modified = true;
-                        }
-                        ui.label(
-                            egui::RichText::new(t.settings_show_osd_desc)
-                                .small()
-                                .color(palette.ink_secondary),
-                        );
-                        ui.add_space(16.0);
-                        ui.label(egui::RichText::new(t.settings_using_pinflow).strong());
-                        render_guide(ui, lang);
-                        ui.add_space(16.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.add_enabled(snapshot.can_restore, egui::Button::new(t.btn_restore_previous)).clicked() {
-                                let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
+                        if let Some(next_startup) = outcome.startup_toggled {
+                            match crate::lifecycle::set_start_with_windows(next_startup) {
+                                Ok(()) => self.startup_enabled = next_startup,
+                                Err(err) => self.feedback_banner = Some((err, true)),
                             }
-                            if ui.button(t.btn_open_config_folder).clicked() {
-                                if let Some(dir) = self.config_path.parent() {
-                                    let _ = std::process::Command::new("explorer.exe")
-                                        .arg(dir)
-                                        .spawn();
-                                }
+                        }
+                        if outcome.restore_layout {
+                            let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
+                        }
+                        if outcome.open_config_folder {
+                            if let Some(dir) = self.config_path.parent() {
+                                let _ = std::process::Command::new("explorer.exe")
+                                    .arg(dir)
+                                    .spawn();
                             }
-                        });
-                        ui.label(t.settings_restore_desc);
+                        }
                     }
                     ActiveTab::Filter => {
                         if render_filter_tab(
@@ -919,7 +858,7 @@ impl eframe::App for PinFlowApp {
                 .resizable(false)
                 .default_width(430.0)
                 .show(ctx, |ui| {
-                    render_guide(ui, lang);
+                    render_guide(ui, &palette, lang);
                     ui.add_space(12.0);
                     if ui.button(t.btn_get_started).clicked() {
                         close_guide = true;
@@ -1494,14 +1433,4 @@ impl Drop for PinFlowApp {
             }
         }
     }
-}
-
-fn render_guide(ui: &mut egui::Ui, lang: Language) {
-    let t = tr(lang);
-    ui.label(t.guide_1);
-    ui.label(t.guide_2);
-    ui.label(t.guide_3);
-    ui.label(t.guide_4);
-    ui.label(t.guide_5);
-    ui.label(t.guide_6);
 }
