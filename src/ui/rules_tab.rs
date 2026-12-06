@@ -110,7 +110,8 @@ pub fn render_rules_tab(
                 for (idx, rule) in cfg.rules.iter().enumerate() {
                     ui.push_id(idx, |ui| {
                         egui::Frame::none()
-                            .fill(palette.surface_recessed)
+                            .fill(palette.canvas)
+                            .stroke(Stroke::new(1.0_f32, palette.border))
                             .rounding(6.0)
                             .inner_margin(12.0)
                             .show(ui, |ui| {
@@ -123,77 +124,125 @@ pub fn render_rules_tab(
                                     {
                                         toggle_rule = Some((idx, enabled));
                                     }
-                                    ui.label(egui::RichText::new(&rule.name).strong());
-                                    ui.label(
-                                        egui::RichText::new(if rule.enabled {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(&rule.name)
+                                                    .strong()
+                                                    .color(palette.ink_primary),
+                                            );
+                                            egui::Frame::none()
+                                                .fill(palette.accent_anchor_soft)
+                                                .rounding(Rounding::same(4.0))
+                                                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{} · {}%",
+                                                            side_label(lang, rule.side),
+                                                            rule.size_percent
+                                                        ))
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.accent_anchor),
+                                                    );
+                                                });
+                                        });
+                                        let title_desc = match rule.title_contains.as_deref() {
+                                            Some(sub) => format!("Title contains \"{sub}\""),
+                                            None => t.rules_any_title.to_string(),
+                                        };
+                                        let status_word = if rule.enabled {
                                             t.rules_enabled
                                         } else {
                                             t.rules_disabled
-                                        })
-                                        .small()
-                                        .color(if rule.enabled {
-                                            palette.status_active
-                                        } else {
-                                            palette.ink_secondary
-                                        }),
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{}  ·  {}  ·  {}",
+                                                rule.process, title_desc, status_word
+                                            ))
+                                            .small()
+                                            .color(if rule.enabled {
+                                                palette.ink_secondary
+                                            } else {
+                                                palette.status_paused
+                                            }),
+                                        );
+                                        let matches = snapshot
+                                            .open_windows
+                                            .iter()
+                                            .filter(|window| {
+                                                rule.matches(&window.process_name, &window.title)
+                                            })
+                                            .count();
+                                        if matches > 0 {
+                                            ui.label(
+                                                egui::RichText::new(t.rule_matches_note(
+                                                    lang,
+                                                    matches,
+                                                    &rule.process,
+                                                    rule.title_contains.as_deref(),
+                                                ))
+                                                .small()
+                                                .color(palette.accent_anchor),
+                                            );
+                                        }
+                                    });
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if state.confirm_delete_index == Some(idx) {
+                                                if ui.button(t.btn_cancel).clicked() {
+                                                    state.confirm_delete_index = None;
+                                                }
+                                                let confirm_btn = egui::Button::new(
+                                                    egui::RichText::new(t.btn_confirm_delete)
+                                                        .color(palette.ink_button_on_accent),
+                                                )
+                                                .fill(palette.error);
+                                                if ui.add(confirm_btn).clicked() {
+                                                    remove_idx = Some(idx);
+                                                    state.confirm_delete_index = None;
+                                                }
+                                            } else if ui.button(t.btn_delete).clicked() {
+                                                state.confirm_delete_index = Some(idx);
+                                            }
+                                            if ui.button(t.btn_edit).clicked() {
+                                                state.editing_index = Some(idx);
+                                                state.confirm_delete_index = None;
+                                                state.new_enabled = rule.enabled;
+                                                state.new_name = rule.name.clone();
+                                                state.new_process = rule.process.clone();
+                                                state.new_title =
+                                                    rule.title_contains.clone().unwrap_or_default();
+                                                state.source_title_hint = None;
+                                                state.new_side = rule.side;
+                                                state.new_size_percent = rule.size_percent;
+                                                state.form_error = None;
+                                            }
+                                            if ui
+                                                .add_enabled(
+                                                    idx + 1 < cfg.rules.len(),
+                                                    egui::Button::new(t.btn_move_down),
+                                                )
+                                                .clicked()
+                                            {
+                                                move_rule = Some((idx, idx + 1));
+                                            }
+                                            if ui
+                                                .add_enabled(
+                                                    idx > 0,
+                                                    egui::Button::new(t.btn_move_up),
+                                                )
+                                                .clicked()
+                                            {
+                                                move_rule = Some((idx, idx - 1));
+                                            }
+                                        },
                                     );
-                                    if ui.button(t.btn_edit).clicked() {
-                                        state.editing_index = Some(idx);
-                                        state.confirm_delete_index = None;
-                                        state.new_enabled = rule.enabled;
-                                        state.new_name = rule.name.clone();
-                                        state.new_process = rule.process.clone();
-                                        state.new_title = rule.title_contains.clone().unwrap_or_default();
-                                        state.source_title_hint = None;
-                                        state.new_side = rule.side;
-                                        state.new_size_percent = rule.size_percent;
-                                        state.form_error = None;
-                                    }
-                                    if ui.add_enabled(idx > 0, egui::Button::new(t.btn_move_up)).clicked() {
-                                        move_rule = Some((idx, idx - 1));
-                                    }
-                                    if ui.add_enabled(idx + 1 < cfg.rules.len(), egui::Button::new(t.btn_move_down)).clicked() {
-                                        move_rule = Some((idx, idx + 1));
-                                    }
-                                    if state.confirm_delete_index == Some(idx) {
-                                        let confirm_btn = egui::Button::new(
-                                            egui::RichText::new(t.btn_confirm_delete)
-                                                .color(palette.ink_button_on_accent),
-                                        )
-                                        .fill(palette.error);
-                                        if ui.add(confirm_btn).clicked() {
-                                            remove_idx = Some(idx);
-                                            state.confirm_delete_index = None;
-                                        }
-                                        if ui.button(t.btn_cancel).clicked() {
-                                            state.confirm_delete_index = None;
-                                        }
-                                    } else if ui.button(t.btn_delete).clicked() {
-                                        state.confirm_delete_index = Some(idx);
-                                    }
                                 });
-                                ui.label(format!(
-                                    "{} · {} · {} {}%",
-                                    rule.process,
-                                    rule.title_contains.as_deref().unwrap_or(t.rules_any_title),
-                                    side_label(lang, rule.side),
-                                    rule.size_percent
-                                ));
-                                let matches = snapshot.open_windows.iter()
-                                    .filter(|window| rule.matches(&window.process_name, &window.title))
-                                    .count();
-                                if matches > 0 {
-                                    ui.label(
-                                        egui::RichText::new(t.rule_matches_note(
-                                            lang,
-                                            matches,
-                                            &rule.process,
-                                            rule.title_contains.as_deref(),
-                                        ))
-                                        .small()
-                                        .color(palette.accent_anchor),
-                                    );
-                                }
                             });
                     });
                     ui.add_space(8.0);
@@ -344,64 +393,68 @@ pub fn render_rules_tab(
                     ui.end_row();
                 });
 
-            if state.editing_index.is_some() {
-                ui.checkbox(&mut state.new_enabled, t.rules_checkbox_enabled);
-                if ui.button(t.btn_cancel_editing).clicked() {
-                    *state = RulesTabState::new();
-                }
-            }
             if let Some(err) = &state.form_error {
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(err).small().color(palette.error));
             }
 
             ui.add_space(10.0);
-            let add_btn = egui::Button::new(
-                egui::RichText::new(if state.editing_index.is_some() {
-                    t.btn_save_changes
-                } else {
-                    t.btn_add_rule
-                })
-                .color(palette.ink_button_on_accent),
-            )
-            .fill(palette.accent_anchor)
-            .rounding(Rounding::same(5.0));
-            if ui.add(add_btn).clicked() {
-                let proc_trimmed = state.new_process.trim();
-                if proc_trimmed.is_empty() {
-                    state.form_error = Some(t.rules_err_process_required.to_string());
-                } else {
-                    let name = if state.new_name.trim().is_empty() {
-                        proc_trimmed.trim_end_matches(".exe").to_string()
-                    } else {
-                        state.new_name.trim().to_string()
-                    };
-                    let title_contains = if state.new_title.trim().is_empty() {
-                        None
-                    } else {
-                        Some(state.new_title.trim().to_string())
-                    };
-                    let rule = AutoRule {
-                        name,
-                        process: proc_trimmed.to_string(),
-                        title_contains,
-                        side: state.new_side,
-                        size_percent: state.new_size_percent.clamp(15, 70),
-                        enabled: state.new_enabled,
-                    };
-                    if let Some(idx) = state.editing_index.take() {
-                        cfg.rules[idx] = rule;
-                    } else {
-                        cfg.rules.push(rule);
-                    }
-                    state.new_name.clear();
-                    state.new_process.clear();
-                    state.new_title.clear();
-                    state.source_title_hint = None;
-                    state.form_error = None;
-                    changed = true;
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut state.new_enabled, t.rules_checkbox_enabled);
+                if state.editing_index.is_some() && ui.button(t.btn_cancel_editing).clicked() {
+                    *state = RulesTabState::new();
                 }
-            }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let add_btn = egui::Button::new(
+                        egui::RichText::new(if state.editing_index.is_some() {
+                            t.btn_save_changes
+                        } else {
+                            t.btn_add_rule
+                        })
+                        .color(palette.ink_button_on_accent)
+                        .strong(),
+                    )
+                    .fill(palette.accent_anchor)
+                    .rounding(Rounding::same(5.0));
+                    if ui.add(add_btn).clicked() {
+                        let proc_trimmed = state.new_process.trim();
+                        if proc_trimmed.is_empty() {
+                            state.form_error = Some(t.rules_err_process_required.to_string());
+                        } else {
+                            let name = if state.new_name.trim().is_empty() {
+                                proc_trimmed.trim_end_matches(".exe").to_string()
+                            } else {
+                                state.new_name.trim().to_string()
+                            };
+                            let title_contains = if state.new_title.trim().is_empty() {
+                                None
+                            } else {
+                                Some(state.new_title.trim().to_string())
+                            };
+                            let rule = AutoRule {
+                                name,
+                                process: proc_trimmed.to_string(),
+                                title_contains,
+                                side: state.new_side,
+                                size_percent: state.new_size_percent.clamp(15, 70),
+                                enabled: state.new_enabled,
+                            };
+                            if let Some(idx) = state.editing_index.take() {
+                                cfg.rules[idx] = rule;
+                            } else {
+                                cfg.rules.push(rule);
+                            }
+                            state.new_name.clear();
+                            state.new_process.clear();
+                            state.new_title.clear();
+                            state.source_title_hint = None;
+                            state.form_error = None;
+                            changed = true;
+                        }
+                    }
+                });
+            });
         });
 
     changed
