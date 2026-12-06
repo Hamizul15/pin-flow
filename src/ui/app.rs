@@ -600,7 +600,18 @@ impl eframe::App for PinFlowApp {
                     ui.add_space(10.0);
                 }
 
-                egui::ScrollArea::vertical().id_salt(format!("{:?}",self.active_tab)).show(ui, |ui| match self.active_tab {
+                egui::ScrollArea::vertical().id_salt(format!("{:?}",self.active_tab)).show(ui, |ui| {
+                    let avail_w = ui.available_width();
+                    let content_w = avail_w.min(920.0);
+                    let side_pad = ((avail_w - content_w) * 0.5).max(0.0);
+                    ui.horizontal_top(|ui| {
+                        if side_pad > 0.0 {
+                            ui.add_space(side_pad);
+                        }
+                        ui.allocate_ui(Vec2::new(content_w, 0.0), |ui| {
+                            ui.set_min_width(content_w);
+                            ui.set_max_width(content_w);
+                            match self.active_tab {
                     ActiveTab::Layout => {
                         ui.horizontal_wrapped(|ui| {
                             ui.vertical(|ui| {
@@ -833,6 +844,9 @@ impl eframe::App for PinFlowApp {
                             config_modified = true;
                         }
                     }
+                            }
+                        });
+                    });
                 });
             });
 

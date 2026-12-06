@@ -163,10 +163,16 @@ pub fn render_monitor_preview(
             let aspect =
                 (monitor.bounds.width().max(1) as f32) / (monitor.bounds.height().max(1) as f32);
             let avail_w = ui.available_width().max(260.0);
-            let canvas_h = (avail_w / aspect).clamp(165.0, 235.0);
+            let ideal_h = (avail_w / aspect).clamp(165.0, 240.0);
+            let canvas_w = (ideal_h * aspect).min(avail_w);
+            let canvas_h = canvas_w / aspect;
 
-            let (screen_rect, _) =
+            let (alloc_rect, _) =
                 ui.allocate_exact_size(Vec2::new(avail_w, canvas_h), Sense::hover());
+            let screen_rect = Rect::from_center_size(
+                alloc_rect.center(),
+                Vec2::new(canvas_w, canvas_h),
+            );
 
             let painter = ui.painter_at(screen_rect);
 
