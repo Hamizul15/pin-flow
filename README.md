@@ -14,12 +14,24 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6" alt="Windows 10/11" />
 </p>
 
+<p align="center">
+  <img src="assets/preview-layout.png" alt="PinFlow Window Layout" width="820" />
+</p>
+
 ## Download
 
 Download the latest **`PinFlow-Setup.exe`** from [GitHub Releases](https://github.com/Hamizul15/pin-flow/releases/latest).
 
 > [!NOTE]
 > Because `PinFlow-Setup.exe` is not yet code-signed, Windows Defender SmartScreen may show *"Windows protected your PC"* on first launch. Click **More info** → **Run anyway** if you trust the build, or build from source below.
+
+## Screenshots
+
+### Desktop Tiling & On-Screen Feedback
+![PinFlow Desktop Tiling](assets/preview-desktop.png)
+
+### Auto Rules (Dark Theme)
+![PinFlow Auto Rules](assets/preview-rules.png)
 
 ## Getting started
 
