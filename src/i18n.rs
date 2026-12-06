@@ -363,7 +363,7 @@ pub static EN: Strings = Strings {
     settings_sec_config: "Layout & configuration",
     settings_config_file: "Configuration file",
     settings_app_actions: "Application",
-    settings_app_actions_desc: "Reload settings from disk or exit PinFlow completely.",
+    settings_app_actions_desc: "Reload settings from disk after editing config.toml.",
     settings_on: "On",
     settings_off: "Off",
     settings_using_pinflow: "Using PinFlow",
@@ -383,7 +383,7 @@ pub static EN: Strings = Strings {
     guide_5:
         "Restore previous layout returns moved windows to their saved positions and pauses auto-layout.",
     guide_6:
-        "Closing this window keeps PinFlow in the system tray. Use More options > Exit PinFlow to quit.",
+        "Closing this window keeps PinFlow in the system tray. Right-click the tray icon and choose Exit PinFlow to quit.",
 
     tray_paused: "PinFlow: Paused",
     tray_paused_fullscreen: "PinFlow: Paused (fullscreen app active)",
@@ -576,7 +576,7 @@ pub static ID: Strings = Strings {
     settings_sec_config: "Tata letak & konfigurasi",
     settings_config_file: "File konfigurasi",
     settings_app_actions: "Aplikasi",
-    settings_app_actions_desc: "Muat ulang pengaturan dari disk atau tutup PinFlow sepenuhnya.",
+    settings_app_actions_desc: "Muat ulang pengaturan dari disk setelah mengedit config.toml.",
     settings_on: "Aktif",
     settings_off: "Mati",
     settings_using_pinflow: "Cara Menggunakan PinFlow",
@@ -596,7 +596,7 @@ pub static ID: Strings = Strings {
     guide_5:
         "Pulihkan tata letak mengembalikan posisi jendela sebelumnya dan menjeda tata letak otomatis.",
     guide_6:
-        "Menutup jendela ini tetap menjalankan PinFlow di system tray. Gunakan Opsi lainnya > Keluar dari PinFlow untuk berhenti.",
+        "Menutup jendela ini tetap menjalankan PinFlow di system tray. Klik kanan ikon tray lalu pilih Keluar dari PinFlow untuk berhenti.",
 
     tray_paused: "PinFlow: Dijeda",
     tray_paused_fullscreen: "PinFlow: Dijeda (aplikasi layar penuh aktif)",

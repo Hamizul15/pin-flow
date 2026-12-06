@@ -12,7 +12,6 @@ pub struct SettingsTabOutcome {
     pub restore_layout: bool,
     pub open_config_folder: bool,
     pub reload_settings: bool,
-    pub exit_app: bool,
 }
 
 pub fn render_settings_tab(
@@ -234,19 +233,11 @@ pub fn render_settings_tab(
             t.settings_app_actions,
             t.settings_app_actions_desc,
             false,
-            260.0,
+            190.0,
             |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let exit_btn = egui::Button::new(
-                        egui::RichText::new(t.menu_exit_pinflow).color(palette.error),
-                    );
-                    if ui.add(exit_btn).clicked() {
-                        outcome.exit_app = true;
-                    }
-                    if ui.button(t.menu_reload_settings).clicked() {
-                        outcome.reload_settings = true;
-                    }
-                });
+                if ui.button(t.menu_reload_settings).clicked() {
+                    outcome.reload_settings = true;
+                }
             },
         );
     });

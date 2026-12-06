@@ -394,7 +394,9 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayThreadState) {
             (state.show_settings_cb)();
         }
         CMD_EXIT => {
+            remove_tray_icon(hwnd);
             (state.quit_cb)();
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         id => {
             if let Some(&target_hwnd) = window_map.get(&id) {

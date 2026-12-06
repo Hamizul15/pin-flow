@@ -119,11 +119,13 @@ impl PinFlowApp {
             });
 
             let quit_tx = ui_tx;
+            let quit_engine_tx = engine_tx.clone();
             let quit_slot = Arc::clone(&egui_ctx_slot);
             let quit_allow = Arc::clone(&allow_close);
             let quit_hwnd = Arc::clone(&own_hwnd_slot);
             let quit_cb = Arc::new(move || {
                 quit_allow.store(true, Ordering::SeqCst);
+                let _ = quit_engine_tx.send(EngineCommand::Quit);
                 let _ = quit_tx.send(UiSignal::Quit);
                 if let Some(raw) = quit_hwnd.get().copied().or_else(find_own_window_hwnd) {
                     let _ = quit_hwnd.set(raw);
@@ -204,9 +206,6 @@ impl PinFlowApp {
                 UiSignal::Quit => {
                     self.allow_close.store(true, Ordering::SeqCst);
                     let _ = self.engine_tx.send(EngineCommand::Quit);
-                    if let Some(tray) = self.tray.take() {
-                        tray.stop();
-                    }
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 UiSignal::HotkeyId(id) => {
@@ -314,6 +313,11 @@ impl PinFlowApp {
 impl eframe::App for PinFlowApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_signals(ctx);
+
+        if self.allow_close.load(Ordering::SeqCst) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close.load(Ordering::SeqCst)
         {
@@ -762,14 +766,6 @@ impl eframe::App for PinFlowApp {
                                     self.config_error = Some(err);
                                 }
                             }
-                        }
-                        if outcome.exit_app {
-                            self.allow_close.store(true, Ordering::SeqCst);
-                            let _ = self.engine_tx.send(EngineCommand::Quit);
-                            if let Some(tray) = self.tray.take() {
-                                tray.stop();
-                            }
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
                     }
                     ActiveTab::Filter => {

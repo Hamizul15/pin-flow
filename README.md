@@ -30,7 +30,7 @@ Default shortcuts:
 - `Super+Alt+P` — Pause / Resume auto-layout
 - `Super+Alt+T` — Re-tile all windows
 
-Click or double-click the system tray icon to open PinFlow. Closing the window keeps PinFlow in the system tray; use **Settings > Exit PinFlow** or the tray menu to quit.
+Click or double-click the system tray icon to open PinFlow. Closing the window keeps PinFlow in the system tray; right-click the tray icon and choose **Exit PinFlow** to quit.
 
 ## Settings & localization
 
@@ -39,7 +39,7 @@ Open **Settings** from the bottom of the navigation rail to access:
 - **Language** — Switch instantly between **English** and **Bahasa Indonesia**
 - **Theme** — Choose **Light**, **Dark**, or **Follow Windows**
 - **Startup & behavior** — *Start PinFlow with Windows*, fullscreen auto-pause, arrange-without-pin, and shortcut OSD toggles
-- **Configuration & actions** — Restore previous layout, open the config folder, reload `config.toml`, or exit PinFlow
+- **Configuration & actions** — Restore previous layout, open the config folder, or reload `config.toml`
 
 ## Installation
 
