@@ -82,4 +82,4 @@ For a separate configuration, run `pinflow.exe --config "C:\path\config.toml"`.
 ## Development
 
 Run `cargo test --locked --offline` (with MSVC `vcvars64.bat` initialized) for deterministic engine, layout, configuration, and UI rendering tests.
-Run `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1` to build the release binary and **PinFlow-Setup.exe** using the Windows IExpress packager.
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1` to build the release binary and **PinFlow-Setup.exe** using **Inno Setup 6**.
