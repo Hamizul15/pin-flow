@@ -200,6 +200,13 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> ThemePalette {
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.window_margin = Margin::same(16.0);
+    let mut scroll = egui::style::ScrollStyle::solid();
+    scroll.floating = false;
+    scroll.bar_width = 9.0;
+    scroll.handle_min_length = 28.0;
+    scroll.bar_inner_margin = 4.0;
+    scroll.bar_outer_margin = 3.0;
+    style.spacing.scroll = scroll;
     ctx.set_style(style);
     ctx.data_mut(|d| d.insert_temp(cache_id, resolved));
 

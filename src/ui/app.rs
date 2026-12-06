@@ -488,11 +488,15 @@ impl eframe::App for PinFlowApp {
             .frame(
                 egui::Frame::none()
                     .fill(palette.canvas)
-                    .inner_margin(egui::Margin::symmetric(20.0, 16.0)),
+                    .inner_margin(egui::Margin::symmetric(0.0, 12.0)),
             )
             .show(ctx, |ui| {
                 if let Some(err) = self.config_error.clone().or_else(|| snapshot.last_error.clone())
                 {
+                    egui::Frame::none()
+                        .fill(palette.canvas)
+                        .inner_margin(egui::Margin::symmetric(20.0, 0.0))
+                        .show(ui, |ui| {
                     egui::Frame::none()
                         .fill(palette.error_soft)
                         .stroke(Stroke::new(1.0_f32, palette.error))
@@ -565,6 +569,7 @@ impl eframe::App for PinFlowApp {
                                 );
                             });
                         });
+                        });
                     ui.add_space(10.0);
                 }
 
@@ -579,6 +584,10 @@ impl eframe::App for PinFlowApp {
                     } else {
                         palette.status_active
                     };
+                    egui::Frame::none()
+                        .fill(palette.canvas)
+                        .inner_margin(egui::Margin::symmetric(20.0, 0.0))
+                        .show(ui, |ui| {
                     egui::Frame::none()
                         .fill(banner_fill)
                         .stroke(Stroke::new(1.0_f32, banner_stroke))
@@ -597,17 +606,19 @@ impl eframe::App for PinFlowApp {
                                 );
                             });
                         });
+                        });
                     ui.add_space(10.0);
                 }
 
-                egui::ScrollArea::vertical().id_salt(format!("{:?}",self.active_tab)).show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(format!("{:?}", self.active_tab))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                     let avail_w = ui.available_width();
-                    let content_w = avail_w.min(920.0);
-                    let side_pad = ((avail_w - content_w) * 0.5).max(0.0);
+                    let content_w = (avail_w - 40.0).clamp(200.0, 920.0);
+                    let side_pad = ((avail_w - content_w) * 0.5).max(20.0);
                     ui.horizontal_top(|ui| {
-                        if side_pad > 0.0 {
-                            ui.add_space(side_pad);
-                        }
+                        ui.add_space(side_pad);
                         ui.allocate_ui_with_layout(
                             Vec2::new(content_w, 0.0),
                             egui::Layout::top_down(egui::Align::Min),
