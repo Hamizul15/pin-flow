@@ -110,38 +110,30 @@ pub fn render_monitor_preview(
                     let split_active = cfg.general.remaining_mode == RemainingMode::Split;
                     let focus_active = cfg.general.remaining_mode == RemainingMode::Focus;
 
-                    egui::Frame::none()
-                        .fill(palette.canvas)
-                        .stroke(Stroke::new(1.0_f32, palette.border))
-                        .rounding(Rounding::same(6.0))
-                        .inner_margin(3.0)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            if mode_pill_btn(
-                                ui,
-                                palette,
-                                remaining_mode_label(lang, RemainingMode::Split),
-                                split_active,
-                            )
-                            .on_hover_text(t.preview_split_tip)
-                            .clicked()
-                                && !split_active
-                            {
-                                interaction.mode_changed = Some(RemainingMode::Split);
-                            }
-                            if mode_pill_btn(
-                                ui,
-                                palette,
-                                remaining_mode_label(lang, RemainingMode::Focus),
-                                focus_active,
-                            )
-                            .on_hover_text(t.preview_focus_tip)
-                            .clicked()
-                                && !focus_active
-                            {
-                                interaction.mode_changed = Some(RemainingMode::Focus);
-                            }
-                        });
+                    if mode_pill_btn(
+                        ui,
+                        palette,
+                        remaining_mode_label(lang, RemainingMode::Split),
+                        split_active,
+                    )
+                    .on_hover_text(t.preview_split_tip)
+                    .clicked()
+                        && !split_active
+                    {
+                        interaction.mode_changed = Some(RemainingMode::Split);
+                    }
+                    if mode_pill_btn(
+                        ui,
+                        palette,
+                        remaining_mode_label(lang, RemainingMode::Focus),
+                        focus_active,
+                    )
+                    .on_hover_text(t.preview_focus_tip)
+                    .clicked()
+                        && !focus_active
+                    {
+                        interaction.mode_changed = Some(RemainingMode::Focus);
+                    }
                     ui.label(
                         egui::RichText::new(t.preview_layout_label)
                             .small()
@@ -163,28 +155,34 @@ pub fn render_monitor_preview(
             let aspect =
                 (monitor.bounds.width().max(1) as f32) / (monitor.bounds.height().max(1) as f32);
             let avail_w = ui.available_width().max(260.0);
-            let canvas_h = (avail_w / aspect).clamp(165.0, 235.0);
+            let canvas_h = (avail_w / aspect).clamp(150.0, 225.0);
+            let canvas_w = (canvas_h * aspect).min(avail_w);
 
-            let (screen_rect, _) =
-                ui.allocate_exact_size(Vec2::new(avail_w, canvas_h), Sense::hover());
+            let (canvas_rect, _) =
+                ui.allocate_exact_size(Vec2::new(avail_w, canvas_h + 24.0), Sense::hover());
+            let screen_rect = Rect::from_center_size(
+                Pos2::new(canvas_rect.center().x, canvas_rect.center().y),
+                Vec2::new(canvas_w, canvas_h),
+            );
 
-            let painter = ui.painter_at(screen_rect);
+            let painter = ui.painter_at(canvas_rect);
 
+            painter.rect_filled(canvas_rect, Rounding::same(6.0), palette.canvas);
             painter.rect(
                 screen_rect,
-                Rounding::same(10.0),
+                Rounding::same(8.0),
                 palette.surface_recessed,
-                Stroke::new(1.5_f32, palette.border_strong),
+                Stroke::new(1.0_f32, palette.border_strong),
             );
 
-            let taskbar_h = 24.0;
+            let taskbar_h = 22.0;
             let work_draw = Rect::from_min_max(
-                screen_rect.min + Vec2::splat(8.0),
-                Pos2::new(screen_rect.max.x - 8.0, screen_rect.max.y - taskbar_h - 6.0),
+                screen_rect.min + Vec2::splat(6.0),
+                Pos2::new(screen_rect.max.x - 6.0, screen_rect.max.y - taskbar_h - 4.0),
             );
             let taskbar_draw = Rect::from_min_max(
-                Pos2::new(screen_rect.min.x + 1.5, screen_rect.max.y - taskbar_h),
-                Pos2::new(screen_rect.max.x - 1.5, screen_rect.max.y - 1.5),
+                Pos2::new(screen_rect.min.x + 1.0, screen_rect.max.y - taskbar_h),
+                Pos2::new(screen_rect.max.x - 1.0, screen_rect.max.y - 1.0),
             );
 
             painter.rect_filled(
@@ -192,10 +190,10 @@ pub fn render_monitor_preview(
                 Rounding {
                     nw: 0.0,
                     ne: 0.0,
-                    sw: 9.0,
-                    se: 9.0,
+                    sw: 8.0,
+                    se: 8.0,
                 },
-                palette.surface_recessed,
+                palette.surface,
             );
             painter.line_segment(
                 [taskbar_draw.left_top(), taskbar_draw.right_top()],
@@ -256,30 +254,34 @@ pub fn render_monitor_preview(
 
             if let Some(a_px) = preview_layout.anchor_rect {
                 let a_draw = map_rect(a_px);
-                let fill = palette.surface;
+                let fill = if is_live_pin {
+                    palette.accent_anchor_soft
+                } else {
+                    palette.surface
+                };
                 let stroke_style = if is_live_pin {
                     Stroke::new(2.0_f32, palette.accent_anchor)
                 } else {
                     Stroke::new(1.5_f32, palette.accent_anchor)
                 };
 
-                painter.rect(a_draw, Rounding::same(6.0), fill, stroke_style);
+                painter.rect(a_draw, Rounding::same(4.0), fill, stroke_style);
                 let header_bar = Rect::from_min_max(
                     a_draw.min,
-                    Pos2::new(a_draw.max.x, (a_draw.min.y + 24.0).min(a_draw.max.y)),
+                    Pos2::new(a_draw.max.x, (a_draw.min.y + 22.0).min(a_draw.max.y)),
                 );
                 painter.rect_filled(
                     header_bar,
                     Rounding {
-                        nw: 6.0,
-                        ne: 6.0,
+                        nw: 4.0,
+                        ne: 4.0,
                         sw: 0.0,
                         se: 0.0,
                     },
                     palette.accent_anchor,
                 );
                 painter.text(
-                    Pos2::new(header_bar.left() + 9.0, header_bar.center().y),
+                    Pos2::new(header_bar.left() + 8.0, header_bar.center().y),
                     Align2::LEFT_CENTER,
                     format!(
                         "{} {}%",
@@ -290,20 +292,13 @@ pub fn render_monitor_preview(
                         },
                         active_pct
                     ),
-                    FontId::proportional(11.0),
-                    palette.ink_button_on_accent,
-                );
-                painter.text(
-                    Pos2::new(header_bar.right() - 9.0, header_bar.center().y),
-                    Align2::RIGHT_CENTER,
-                    side_label(lang, active_side),
-                    FontId::proportional(11.0),
+                    FontId::proportional(10.5),
                     palette.ink_button_on_accent,
                 );
 
                 let text_rect = Rect::from_min_max(
-                    a_draw.min + Vec2::new(9.0, 32.0),
-                    a_draw.max - Vec2::new(9.0, 28.0),
+                    a_draw.min + Vec2::new(8.0, 30.0),
+                    a_draw.max - Vec2::new(8.0, 28.0),
                 );
                 let galley = painter.layout(
                     pin_label.clone(),
@@ -429,7 +424,7 @@ pub fn render_monitor_preview(
                 let r_draw = map_rect(preview_layout.remaining_rect);
                 painter.rect(
                     r_draw,
-                    Rounding::same(6.0),
+                    Rounding::same(4.0),
                     palette.surface,
                     Stroke::new(1.0_f32, palette.border),
                 );
@@ -457,11 +452,11 @@ pub fn render_monitor_preview(
 
                     painter.rect(
                         r_draw,
-                        Rounding::same(6.0),
+                        Rounding::same(4.0),
                         palette.surface,
                         Stroke::new(1.0_f32, palette.border_strong),
                     );
-                    let text_rect = r_draw.shrink(9.0);
+                    let text_rect = r_draw.shrink(8.0);
                     let galley = painter.layout(
                         win_title.clone(),
                         FontId::proportional(12.0),
@@ -485,7 +480,7 @@ pub fn render_monitor_preview(
                 }
             }
 
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if let Some(pin) = &snapshot.pinned {
                     ui.label(
@@ -498,26 +493,27 @@ pub fn render_monitor_preview(
                         .color(palette.accent_anchor)
                         .strong(),
                     );
-                    if can_resize {
-                        ui.label(
-                            egui::RichText::new(format!("·  {}", t.preview_drag_divider))
-                                .small()
-                                .color(palette.ink_secondary),
-                        );
+                    if ui.button(t.btn_switch_side).clicked() {
+                        interaction.side_toggled = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(t.btn_unpin).clicked() {
-                            interaction.unpin_requested = true;
-                        }
-                        if ui.button(t.btn_switch_side).clicked() {
-                            interaction.side_toggled = true;
-                        }
-                    });
+                    if ui.button(t.btn_unpin).clicked() {
+                        interaction.unpin_requested = true;
+                    }
                 } else {
                     ui.label(
                         egui::RichText::new(t.preview_choose_window_above)
                             .color(palette.ink_secondary),
                     );
+                }
+
+                if can_resize {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(t.preview_drag_divider)
+                                .small()
+                                .color(palette.ink_secondary),
+                        );
+                    });
                 }
             });
         });
@@ -534,16 +530,16 @@ fn mode_pill_btn(
     let fill = if active {
         palette.accent_anchor
     } else {
-        egui::Color32::TRANSPARENT
+        palette.surface_recessed
     };
     let text_color = if active {
         palette.ink_button_on_accent
     } else {
-        palette.ink_secondary
+        palette.ink_primary
     };
-    let btn = egui::Button::new(egui::RichText::new(label).color(text_color).small().strong())
+    let btn = egui::Button::new(egui::RichText::new(label).color(text_color).small())
         .fill(fill)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(4.0));
+        .stroke(Stroke::new(1.0_f32, palette.border))
+        .rounding(Rounding::same(5.0));
     ui.add(btn)
 }
