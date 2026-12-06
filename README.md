@@ -1,6 +1,25 @@
-# PinFlow
+<p align="center">
+  <img src="assets/pinflow-icon.png" alt="PinFlow logo" width="84" />
+</p>
 
-PinFlow pins one application window on each display (Left, Right, Top, or Bottom) and arranges other eligible windows around it.
+<h1 align="center">PinFlow</h1>
+
+<p align="center">
+  Event-driven Windows utility to pin an anchor window per display (Left, Right, Top, or Bottom) and tile remaining windows around it.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Hamizul15/pin-flow/releases/latest"><img src="https://img.shields.io/github/v/release/Hamizul15/pin-flow?label=Download" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6" alt="Windows 10/11" />
+</p>
+
+## Download
+
+Download the latest **`PinFlow-Setup.exe`** from [GitHub Releases](https://github.com/Hamizul15/pin-flow/releases/latest).
+
+> [!NOTE]
+> Because `PinFlow-Setup.exe` is not yet code-signed, Windows Defender SmartScreen may show *"Windows protected your PC"* on first launch. Click **More info** → **Run anyway** if you trust the build, or build from source below.
 
 ## Getting started
 
