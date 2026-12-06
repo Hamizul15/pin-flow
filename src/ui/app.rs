@@ -608,10 +608,13 @@ impl eframe::App for PinFlowApp {
                         if side_pad > 0.0 {
                             ui.add_space(side_pad);
                         }
-                        ui.allocate_ui(Vec2::new(content_w, 0.0), |ui| {
-                            ui.set_min_width(content_w);
-                            ui.set_max_width(content_w);
-                            match self.active_tab {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(content_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_min_width(content_w);
+                                ui.set_max_width(content_w);
+                                match self.active_tab {
                     ActiveTab::Layout => {
                         ui.horizontal_wrapped(|ui| {
                             ui.vertical(|ui| {
