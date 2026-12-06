@@ -602,16 +602,69 @@ impl eframe::App for PinFlowApp {
 
                 egui::ScrollArea::vertical().id_salt(format!("{:?}",self.active_tab)).show(ui, |ui| match self.active_tab {
                     ActiveTab::Layout => {
-                        ui.label(
-                            egui::RichText::new(t.layout_title)
-                                .size(28.0)
-                                .strong()
-                                .color(palette.ink_primary),
-                        );
-                        ui.label(
-                            egui::RichText::new(t.layout_subtitle).color(palette.ink_secondary),
-                        );
-                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(t.layout_title)
+                                        .size(28.0)
+                                        .strong()
+                                        .color(palette.ink_primary),
+                                );
+                                ui.label(
+                                    egui::RichText::new(t.layout_subtitle)
+                                        .color(palette.ink_secondary),
+                                );
+                            });
+                            if !snapshot.loading {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let selected = snapshot
+                                            .active_monitor
+                                            .as_ref()
+                                            .map(|m| m.name.as_str())
+                                            .unwrap_or(t.label_detecting);
+                                        let selected_short = selected.trim_start_matches(r"\\.\");
+                                        egui::ComboBox::from_id_salt("display_picker")
+                                            .selected_text(selected_short)
+                                            .show_ui(ui, |ui| {
+                                                for monitor in &snapshot.monitors {
+                                                    let mon_short =
+                                                        monitor.name.trim_start_matches(r"\\.\");
+                                                    if ui
+                                                        .selectable_label(
+                                                            monitor.name == selected,
+                                                            format!(
+                                                                "{} · {} × {}",
+                                                                mon_short,
+                                                                monitor.bounds.width(),
+                                                                monitor.bounds.height()
+                                                            ),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        cfg.preferred_display =
+                                                            Some(monitor.name.clone());
+                                                        config_modified = true;
+                                                        self.selected_window_hwnd = None;
+                                                        let _ = self.engine_tx.send(
+                                                            EngineCommand::SelectMonitor(
+                                                                monitor.name.clone(),
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            });
+                                        ui.label(
+                                            egui::RichText::new(t.label_display)
+                                                .small()
+                                                .color(palette.ink_secondary),
+                                        );
+                                    },
+                                );
+                            }
+                        });
+                        ui.add_space(12.0);
 
                         if snapshot.loading {
                             egui::Frame::none()
@@ -627,34 +680,35 @@ impl eframe::App for PinFlowApp {
                                     });
                                 });
                         } else {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(t.label_display);
-                                let selected = snapshot
-                                    .active_monitor
-                                    .as_ref()
-                                    .map(|m| m.name.as_str())
-                                    .unwrap_or(t.label_detecting);
-                                egui::ComboBox::from_id_salt("display_picker").selected_text(selected).show_ui(ui, |ui| {
-                                    for monitor in &snapshot.monitors {
-                                        if ui.selectable_label(monitor.name == selected, format!("{} · {} × {}",monitor.name,monitor.bounds.width(),monitor.bounds.height())).clicked() {
-                                            cfg.preferred_display = Some(monitor.name.clone());
-                                            config_modified = true;
-                                            self.selected_window_hwnd = None;
-                                            let _ = self.engine_tx.send(EngineCommand::SelectMonitor(monitor.name.clone()));
-                                        }
-                                    }
-                                });
-                                if ui.add_enabled(snapshot.can_restore, egui::Button::new(t.btn_restore_previous)).clicked() {
-                                    let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
-                                }
-                            });
                             if snapshot.suppressed_windows > 0 {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(t.suspended_rules_banner(lang, snapshot.suppressed_windows));
-                                    if ui.button(t.btn_reenable_rules).clicked() { let _ = self.engine_tx.send(EngineCommand::ResumeRules); }
-                                });
+                                egui::Frame::none()
+                                    .fill(palette.accent_anchor_soft)
+                                    .stroke(Stroke::new(
+                                        1.0_f32,
+                                        palette.accent_anchor.gamma_multiply(0.4),
+                                    ))
+                                    .rounding(Rounding::same(6.0))
+                                    .inner_margin(10.0)
+                                    .show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(t.suspended_rules_banner(
+                                                lang,
+                                                snapshot.suppressed_windows,
+                                            ));
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.button(t.btn_reenable_rules).clicked() {
+                                                        let _ = self
+                                                            .engine_tx
+                                                            .send(EngineCommand::ResumeRules);
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+                                ui.add_space(10.0);
                             }
-                            ui.add_space(10.0);
                             self.render_window_picker(ui, &palette, &mut cfg, &snapshot);
                             ui.add_space(12.0);
                             let preview_ev = render_monitor_preview(
@@ -935,10 +989,12 @@ impl PinFlowApp {
                             });
 
                     });
+                    ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         let pin_btn = egui::Button::new(
                             egui::RichText::new(t.btn_pin_window)
-                                .color(palette.ink_button_on_accent),
+                                .color(palette.ink_button_on_accent)
+                                .strong(),
                         )
                         .fill(palette.accent_anchor)
                         .rounding(Rounding::same(5.0));
@@ -973,6 +1029,34 @@ impl PinFlowApp {
 
                             }
                         }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if snapshot.pinned.is_some() {
+                                let unpin_btn = egui::Button::new(
+                                    egui::RichText::new(t.btn_unpin)
+                                        .color(palette.accent_anchor)
+                                        .strong(),
+                                )
+                                .fill(palette.accent_anchor_soft)
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    palette.accent_anchor.gamma_multiply(0.35),
+                                ))
+                                .rounding(Rounding::same(5.0));
+                                if ui.add(unpin_btn).clicked() {
+                                    let _ = self.engine_tx.send(EngineCommand::Unpin);
+                                }
+                            }
+                            if ui
+                                .add_enabled(
+                                    snapshot.can_restore,
+                                    egui::Button::new(t.btn_restore_previous),
+                                )
+                                .clicked()
+                            {
+                                let _ = self.engine_tx.send(EngineCommand::RestoreLayout);
+                            }
+                        });
                     });
                 }
 
