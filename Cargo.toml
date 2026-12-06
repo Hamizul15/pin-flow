@@ -3,6 +3,8 @@ name = "pinflow"
 version = "0.1.0"
 edition = "2021"
 description = "Event-driven Windows utility to pin an anchor window and tile remaining windows."
+license = "MIT"
+repository = "https://github.com/Hamizul15/pin-flow"
 
 [dependencies]
 windows = { version = "0.58", features = [
